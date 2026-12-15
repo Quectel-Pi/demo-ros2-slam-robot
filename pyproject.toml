@@ -1,0 +1,26 @@
+[build-system]
+requires = ["setuptools>=68"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "demo-ros2-slam-robot"
+version = "0.1.0"
+description = "Mecanum rover control foundation for Quectel Pi M2"
+requires-python = ">=3.10"
+dependencies = []
+
+[project.optional-dependencies]
+hardware = ["pyserial>=3.5,<4"]
+web = ["fastapi>=0.115,<1", "uvicorn>=0.30,<1", "websockets>=13,<17"]
+test = ["httpx>=0.27,<1"]
+
+[project.scripts]
+rover-motor-bridge = "rover_control.ros_node:main"
+rover-imu = "rover_control.imu_node:main"
+rover-web-sim = "rover_web.api:main"
+rover-web-ros-state = "rover_web.ros_state_node:main"
+rover-web-ros-nav = "rover_web.ros_state_node:navigation_main"
+rover-web-test = "rover_web.ros_state_node:test_main"
+
+[tool.setuptools.packages.find]
+where = ["src"]

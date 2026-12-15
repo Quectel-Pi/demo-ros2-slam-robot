@@ -1,0 +1,32 @@
+.safety-bar { display: flex; justify-content: space-between; align-items: center; gap: 16px; margin-bottom: 12px; padding: 16px; border: 1px solid #5b3540; border-radius: 14px; background: #24151d; }
+.guard-box span { display: block; color: #d7aeb8; font-size: .72rem; letter-spacing: .14em; }
+.guard-box strong { display: block; margin: 4px 0; font-size: 1.45rem; }
+.guard-box small { color: #c9b6bb; }
+.guard-message { margin: 7px 0 0; max-width: 34rem; color: #ffe3b3; font-size: .82rem; line-height: 1.35; }
+.guard-box.hold .guard-message { color: #ffb4a8; }
+.guard-box.detour .guard-message { color: #ffd166; }
+.guard-box.clear .guard-message { color: #8bf1dc; }
+.guard-box.hold strong { color: #ff9b8f; }
+.guard-box.detour strong { color: #ffd166; }
+.guard-box.clear strong { color: #8bf1dc; }
+.safety-actions { display: flex; flex-wrap: wrap; gap: 10px; }
+button.danger { border-color: #ff7b72; background: #8b1e1e; }
+.test-panel, .arm-panel, .run-panel { margin-top: 18px; background: #102732; border: 1px solid #284753; border-radius: 14px; padding: 17px; }
+.test-setup { padding: 12px; margin-top: 12px; border: 1px solid #284753; border-radius: 10px; }
+.test-setup h3, .test-setup p { margin: 0 0 10px; }
+.test-setup p:last-child { margin-bottom: 0; }
+.precheck-row { display: flex; align-items: center; flex-wrap: wrap; gap: 10px; margin-bottom: 10px; }
+.scenario-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(180px, 1fr)); gap: 10px; margin-top: 12px; }
+.scenario-grid button { min-height: 54px; font-size: .95rem; }
+.arm-panel { border-color: #94733a; background: #2a2316; }
+.countdown { margin: 12px 0; font-size: 2.4rem; font-variant-numeric: tabular-nums; color: #ffd166; }
+.run-panel { border-color: #2f6e66; background: #102a2b; }
+.log { max-height: 240px; overflow-y: auto; font-family: ui-monospace, monospace; font-size: .78rem; line-height: 1.5; color: #b8cbd0; }
+.log div { padding: 3px 0; border-bottom: 1px solid #1d3742; }
+pre#last-result { margin: 0; overflow-x: auto; white-space: pre-wrap; font-size: .78rem; color: #b8cbd0; }
+.result-pass { color: #8bf1dc; }
+.result-fail { color: #ff9b8f; }
+@media (max-width: 700px) {
+  .safety-bar { flex-direction: column; align-items: stretch; }
+  .safety-actions button { flex: 1; }
+}

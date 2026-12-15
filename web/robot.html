@@ -1,0 +1,73 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Rover ROS State</title>
+  <link rel="stylesheet" href="/robot.css">
+</head>
+<body>
+  <main>
+    <header>
+      <div><span class="eyebrow">ROVER / ROS 2 HUMBLE</span><h1>Robot state</h1></div>
+      <span id="connection" class="badge">Connecting</span>
+    </header>
+    <p id="mode-note" class="notice">Live ROS data · Read only</p>
+    <section class="summary" aria-label="Robot status">
+      <div><span>Localization</span><strong id="localization">Unavailable</strong></div>
+      <div><span>Navigation</span><strong id="navigation">Idle</strong></div>
+      <div><span>Battery</span><strong id="battery">--</strong></div>
+      <div><span>Position</span><strong id="position">--</strong></div>
+    </section>
+    <section class="laser-panel" aria-label="Laser test views">
+      <div class="map-heading"><h2>Laser test</h2><span>Temporary mount · RF2O estimate</span></div>
+      <div class="laser-views">
+        <div><div class="map-heading"><h3>Live scan</h3><span id="scan-status">Waiting for /scan</span></div><canvas id="scan-view" class="laser-canvas" role="img" aria-label="Live laser points around the robot"></canvas><p>Robot front ↑ · 5 m radius</p></div>
+        <div><div class="map-heading"><h3>Motion trace</h3><span id="trace-status">Waiting for /odom_rf2o</span></div><canvas id="trace-view" class="laser-canvas" role="img" aria-label="RF2O motion trace"></canvas><p id="trace-position">RF2O position: --</p></div>
+      </div>
+    </section>
+    <section class="map-panel" aria-label="Occupancy map">
+      <div class="map-heading"><h2>Occupancy map</h2><span id="map-info">Waiting for /map</span></div>
+      <canvas id="map" role="img" aria-label="ROS occupancy map and robot position"></canvas>
+      <div class="legend"><span><i class="free"></i>Free</span><span><i class="occupied"></i>Occupied</span><span><i class="unknown"></i>Unknown</span><span><i class="robot"></i>Robot</span><span><i class="target"></i>Target</span></div>
+    </section>
+    <section class="camera-panel" aria-label="USB camera">
+      <div class="map-heading"><h2>Camera</h2><span id="camera-status" role="status">Waiting for camera</span></div>
+      <div class="camera-frame">
+        <img id="camera-stream" alt="Live USB camera view" hidden>
+        <span id="camera-placeholder">No camera feed</span>
+      </div>
+    </section>
+    <section id="nav-controls" class="nav-controls" hidden>
+      <h2>Nav2 goal</h2>
+      <p>Click a free map cell to select a goal. Closing this page requests cancellation.</p>
+      <div class="nav-actions">
+        <span id="selected-goal">No goal selected</span>
+        <button id="send-goal" disabled>Send goal</button>
+        <button id="cancel-goal" disabled>Cancel goal</button>
+      </div>
+      <p id="nav-message" role="status"></p>
+    </section>
+    <section id="exploration-controls" class="nav-controls" hidden>
+      <h2>Frontier exploration</h2>
+      <p id="exploration-state">Idle</p>
+      <div id="corridor-controls" hidden>
+        <p id="corridor-note">Simulation only. Keep this page open while supervising the trial.</p>
+        <p id="corridor-state" role="status"></p>
+        <div class="nav-actions">
+          <button id="exploration-precheck" disabled>Precheck</button>
+          <button id="exploration-release" disabled>Allow release</button>
+          <button id="exploration-confirm_detour" disabled>Confirm detour</button>
+        </div>
+      </div>
+      <div class="nav-actions">
+        <button id="exploration-start" disabled>Start exploration</button>
+        <button id="exploration-pause" disabled>Pause</button>
+        <button id="exploration-stop" disabled>Stop</button>
+      </div>
+      <p id="exploration-message" role="status"></p>
+    </section>
+  </main>
+  <script src="/robot.js" defer></script>
+</body>
+</html>

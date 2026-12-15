@@ -1,0 +1,8 @@
+{
+  "input_topic": "/odom_rf2o_raw",
+  "output_topic": "/odom_rf2o",
+  "pose_variance_m2": [0.0004, 0.0004],
+  "yaw_variance_rad2": 0.001218,
+  "linear_velocity_variance_m2_s2": 0.0009,
+  "laser_yaw_rad": 3.141592653589793
+}

@@ -1,0 +1,20 @@
+image_width: 640
+image_height: 480
+camera_name: rover_usb_camera
+camera_matrix:
+  rows: 3
+  cols: 3
+  data: [665.45982671, 0.0, 381.81593265, 0.0, 668.68326670, 245.44831963, 0.0, 0.0, 1.0]
+distortion_model: plumb_bob
+distortion_coefficients:
+  rows: 1
+  cols: 5
+  data: [-0.24965811, -0.16054490, 0.00165140, 0.00008571, 0.39257476]
+rectification_matrix:
+  rows: 3
+  cols: 3
+  data: [1.0, 0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0, 1.0]
+projection_matrix:
+  rows: 3
+  cols: 4
+  data: [665.45982671, 0.0, 381.81593265, 0.0, 0.0, 668.68326670, 245.44831963, 0.0, 0.0, 0.0, 1.0, 0.0]
