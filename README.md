@@ -158,6 +158,7 @@ The AI only deploys and verifies; it must not start sessions, drive, navigate or
 **Developer documents**
 
 - Deployment and operations: `skills/rover-slam-deploy/SKILL.md`
+- Configuration reference: [assets/CONFIGURATION.md](assets/CONFIGURATION.md)
 - Design, operation and test documents: see the Feishu demo document (link to be added)
 
 ---
@@ -176,7 +177,7 @@ demo-ros2-slam-robot/
 ├── skills/rover-slam-deploy/ # deploy, verify, rollback and AI skill
 ├── hardware/brackets/        # camera and LiDAR bracket STL files
 ├── web/                      # read-only preview and test pages
-├── assets/                   # README images
+├── assets/                   # README images and configuration reference
 ├── dist/                     # local release artifacts (not committed)
 ├── README.md                 # English
 └── README_zh.md              # Chinese

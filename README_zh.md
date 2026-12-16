@@ -158,6 +158,7 @@ AI 只负责部署与验证，不代替现场人员启动会话、驾驶、导�
 **开发者文档**
 
 - 部署与运维：`skills/rover-slam-deploy/SKILL.md`
+- 配置说明：[assets/CONFIGURATION.md](assets/CONFIGURATION.md)
 - 设计、操作和测试文档：见飞书 Demo 文档（链接待补充）
 
 ---
@@ -176,7 +177,7 @@ demo-ros2-slam-robot/
 ├── skills/rover-slam-deploy/ # 部署、验证、回滚与 AI 部署 Skill
 ├── hardware/brackets/        # 摄像头与雷达支架 STL
 ├── web/                      # 只读预览与测试页面
-├── assets/                   # README 配图
+├── assets/                   # README 配图与配置说明
 ├── dist/                     # 本地发布产物（未入库）
 ├── README.md                 # 英文说明
 └── README_zh.md              # 中文说明
