@@ -6,9 +6,11 @@
 
 本 Demo 基于 Quectel Pi M2 开发板，结合思岚 C1 激光雷达、MPU6050、USB 摄像头和幻尔麦轮小车套件，在无轮编码器条件下通过 RF2O 激光里程计与 IMU/EKF 融合估计运动，实现室内 2D 建图、自主定位导航和 Frontier 自主探索。用户通过手机或电脑浏览器即可查看地图与状态、手动驾驶、保存和加载地图、选择目标点导航并启动自主探索。
 
-![空间探索机器人](assets/demo_car.jpg)
+![Demo 预览](assets/demo-preview.gif)
 
-**演示视频：** [点击观看 Demo 演示](assets/demo-ros2-slam-robot.mp4)
+**完整演示视频：** [点击观看 90 秒视频](assets/demo-ros2-slam-robot.mp4)
+
+![空间探索机器人](assets/demo_car.jpg)
 
 ![Web 操作界面与实时建图](assets/demo-ros2-slam-robot.jpg)
 
