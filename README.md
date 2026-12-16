@@ -161,7 +161,6 @@ The AI only deploys and verifies; it must not start sessions, drive, navigate or
 
 - Deployment and operations: `skills/rover-slam-deploy/SKILL.md`
 - Configuration reference: [assets/CONFIGURATION.md](assets/CONFIGURATION.md)
-- Design, operation and test documents: see the Feishu demo document (link to be added)
 
 ---
 

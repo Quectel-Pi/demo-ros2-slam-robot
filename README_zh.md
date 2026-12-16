@@ -161,7 +161,6 @@ AI 只负责部署与验证，不代替现场人员启动会话、驾驶、导�
 
 - 部署与运维：`skills/rover-slam-deploy/SKILL.md`
 - 配置说明：[assets/CONFIGURATION.md](assets/CONFIGURATION.md)
-- 设计、操作和测试文档：见飞书 Demo 文档（链接待补充）
 
 ---
 
