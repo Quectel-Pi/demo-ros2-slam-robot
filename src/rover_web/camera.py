@@ -1,12 +1,24 @@
 """Latest JPEG frame shared between ROS callbacks and Web requests."""
 
 import logging
+import os
 import time
 from threading import Event, Lock, Thread
 from uuid import uuid4
 
 
 FRAME_TIMEOUT_S = 2.0
+CAMERA_IDLE_S = 10.0
+LOG = logging.getLogger("uvicorn.error")
+
+
+def _cpu_ticks():
+    try:
+        with open("/proc/stat") as stats:
+            ticks = [int(v) for v in stats.readline().split()[1:9]]
+        return sum(ticks), ticks[3] + ticks[4]
+    except (OSError, IndexError, ValueError):
+        return None
 
 
 class CameraFrameStore:
@@ -50,41 +62,74 @@ class CameraPreview:
         self._launch = launch
         self._stop = stop
         self._viewers = {}
+        self._idle_until = 0.0
         self._lock = Lock()
         self._closed = Event()
-        self._thread = Thread(target=self._run)
+        self._thread = Thread(target=self._run, name="rover-camera-preview")
         self._thread.start()
 
     def watch(self, client: str, viewing: bool) -> None:
         with self._lock:
             if viewing:
                 self._viewers[client] = time.monotonic() + 3
-            else:
-                self._viewers.pop(client, None)
+                self._idle_until = 0.0
+            elif self._viewers.pop(client, None) is not None and not self._viewers:
+                # A tab switch can reuse the device. Lost heartbeats still expire normally.
+                self._idle_until = time.monotonic() + CAMERA_IDLE_S
 
     def _run(self) -> None:
         process = None
         retry = started = 0.0
+        first_frame = False
+        cpu = None
         try:
-            while not self._closed.wait(.25):
+            while True:
+                due = time.monotonic() + .25
+                if self._closed.wait(.25):
+                    break
                 now = time.monotonic()
+                lag = max(0.0, now - due)
                 with self._lock:
                     self._viewers = {client: expires for client, expires in self._viewers.items()
                                      if expires > now}
                     viewing = bool(self._viewers)
-                if process is not None and (not viewing or process.poll() is not None
-                                            or now - started > 8 and self.frames.latest()[1] is None):
-                    self._stop(process)
-                    self.frames.clear()
-                    process = None
-                    retry = now + 1 if viewing else 0.0
+                    idle = not viewing and now >= self._idle_until
+                if process is not None:
+                    fresh = self.frames.latest()[1] is not None
+                    if fresh and not first_frame:
+                        LOG.info("Camera first frame observed after %.3fs", now - started)
+                        first_frame = True
+                    if lag >= .1 or (now - started <= 5 and now >= next_sample):
+                        current = _cpu_ticks()
+                        busy = None
+                        if cpu and current and current[0] > cpu[0]:
+                            busy = round(100 * (1 - (current[1] - cpu[1]) / (current[0] - cpu[0])), 1)
+                        LOG.info("Camera load: elapsed=%.3fs cpu_pct=%s load1=%.2f max_wake_lag=%.3fs",
+                                 now - started, busy, os.getloadavg()[0], max(max_lag, lag))
+                        cpu, next_sample, max_lag = current, now + 1, 0.0
+                    else:
+                        max_lag = max(max_lag, lag)
+                    exited = process.poll() is not None
+                    if idle or exited or (now - started > 8 and not fresh):
+                        reason = "idle" if idle else "exited" if exited else "frame_timeout"
+                        LOG.info("Camera stop: reason=%s elapsed=%.3fs", reason, now - started)
+                        self._stop(process)
+                        self.frames.clear()
+                        process = None
+                        retry = time.monotonic() + 1 if viewing else 0.0
                 if viewing and process is None and now >= retry:
                     try:
+                        cpu = _cpu_ticks()
+                        started = time.monotonic()
+                        LOG.info("Camera start: load1=%.2f wake_lag=%.3fs", os.getloadavg()[0], lag)
                         process = self._launch()
-                        started = now
+                        first_frame = False
+                        max_lag = 0.0
+                        next_sample = started + .5
+                        LOG.info("Camera process spawned in %.3fs", time.monotonic() - started)
                     except OSError:
-                        logging.getLogger(__name__).exception("Could not start the camera preview")
-                        retry = now + 2
+                        LOG.exception("Could not start the camera preview")
+                        retry = time.monotonic() + 2
         finally:
             if process is not None:
                 self._stop(process)

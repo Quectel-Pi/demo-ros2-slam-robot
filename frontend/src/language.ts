@@ -43,6 +43,8 @@ const chinese: Readonly<Record<string, string>> = {
   'E-stop': '急停',
   'Emergency stop is latched.': '急停已锁定。',
   'Reset E-stop': '复位急停',
+  'Start a session to reset the emergency stop.': '请先启动操作会话，再复位急停。',
+  'Start an operation session first': '请先启动操作会话',
   'Reset the emergency stop? Keep the rover area clear.': '确认复位急停？请保持小车周围净空。',
   'Dismiss': '关闭提示',
   'Test checklist': '测试清单',

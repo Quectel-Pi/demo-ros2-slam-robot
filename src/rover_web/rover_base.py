@@ -13,7 +13,7 @@ import secrets
 import signal
 from subprocess import Popen, TimeoutExpired
 from tempfile import mkdtemp
-from threading import Condition, Event, RLock, Thread
+from threading import Condition, Event, Lock, RLock, Thread
 import time
 from urllib.parse import parse_qs
 
@@ -92,15 +92,14 @@ class RuntimeRoutes:
         try:
             await self.app(scope, receive_current, send_current)
         finally:
-            try:
-                if close_for_retirement and not socket_closed:
-                    await send({"type": "websocket.close", "code": 1012})
-            finally:
-                with self.drained:
-                    self.users -= 1
-                    if scope.get("method") == "POST":
-                        self.pending_commands -= 1
-                    self.drained.notify_all()
+            # The app has finished cleanup. A slow close handshake no longer needs ROS.
+            with self.drained:
+                self.users -= 1
+                if scope.get("method") == "POST":
+                    self.pending_commands -= 1
+                self.drained.notify_all()
+            if close_for_retirement and not socket_closed:
+                await send({"type": "websocket.close", "code": 1012})
 
     def wait_for_requests(self) -> None:
         with self.drained:
@@ -143,6 +142,7 @@ class RoverBase:
         self.launch_stack = launch_stack or self._launch_stack
         self.lock = RLock()
         self.permit_lock = Condition()
+        self.permit_publish_lock = Lock()
         self.operation: Operation | None = None
         self.state = "standby"
         self.last_reason: str | None = None
@@ -176,6 +176,7 @@ class RoverBase:
             self.state = "stopping"
             with self.permit_lock:
                 self.permit_lock.notify_all()
+            with self.permit_publish_lock:
                 self.publish_permit(0)
 
     def _check_permit(self, operation: Operation, process: Popen, alive) -> None:
@@ -221,6 +222,10 @@ class RoverBase:
                     return
                 deadline = operation.permit_deadline
                 operation.permit_deadline = None
+            # Serialize revocation with DDS writes without blocking the next safety check.
+            with self.permit_publish_lock:
+                if operation.end.is_set():
+                    return
                 now = time.monotonic_ns()
                 if deadline == 0:
                     self.publish_permit(0)
@@ -230,6 +235,8 @@ class RoverBase:
                     continue
                 self.publish_permit(deadline)
                 sent = time.monotonic_ns()
+            if sent - now >= MOTION_PERMIT_S * .5e9:
+                LOG.warning("Slow permit publish: duration=%.3fs", (sent - now) / 1e9)
             if previous is not None and now - previous >= MOTION_PERMIT_S * .75e9:
                 LOG.warning("Operation permit publication gap %.3fs (handoff=%.3fs, publish=%.3fs)",
                             (now - previous) / 1e9, MOTION_PERMIT_S - (deadline - now) / 1e9,
@@ -302,6 +309,10 @@ class RoverBase:
                 finally:
                     with self.lock:
                         self._stop(reason)
+                    stopping = time.monotonic()
+                    stop_pose_updates = getattr(app.state, "stop_pose_updates", None)
+                    if stop_pose_updates is not None:
+                        stop_pose_updates()
                     if permit_worker is not None:
                         permit_worker.join()
                     if check_worker is not None:
@@ -309,9 +320,15 @@ class RoverBase:
                     end_operation = getattr(app.state, "end_operation", None)
                     if not failed and end_operation is not None:
                         end_operation()
+                    stack_stop = time.monotonic()
                     stop_process(process, timeout=15)
                     process = None
+                    draining = time.monotonic()
                     routes.wait_for_requests()
+                    closing = time.monotonic()
+            LOG.info("Operation %s shutdown: control=%.3fs stack=%.3fs requests=%.3fs cleanup=%.3fs",
+                     operation.directory.name, stack_stop - stopping, draining - stack_stop,
+                     closing - draining, time.monotonic() - closing)
         except Exception:
             LOG.exception("Operation failed")
             failed = True
@@ -423,13 +440,17 @@ class RoverBase:
             response = RedirectResponse("/", status_code=303)
         if response is None:
             with self.lock:
-                if post and path != "/api/operator/estop" and not (
-                        self.state == "active" and self.ethernet_clear()
+                if post and not (
+                        path == "/api/operator/estop" and self.state != "standby"
+                        or self.state == "active" and self.ethernet_clear()
                         or self.state in ("standby", "failed") and path.startswith("/api/operator/maps/")
                         and path.endswith("/delete")):
                     response = JSONResponse({"detail": "Start an operation session first"}, status_code=403)
                 else:
-                    routes = self.routes if path.startswith("/api/") else self.standby
+                    # The shared camera stream can outlive an operation and its ROS nodes.
+                    shared_stream = (self.camera_preview is not None and scope.get("method") == "GET"
+                                     and path == "/api/robot/camera/stream")
+                    routes = self.routes if path.startswith("/api/") and not shared_stream else self.standby
                     with routes.drained:
                         routes.users += 1
                         if post:
@@ -452,6 +473,7 @@ def main() -> None:
     args.runs.mkdir(parents=True, exist_ok=True)
 
     import rclpy
+    from ament_index_python.packages import get_package_prefix
     from rclpy.node import Node
     from rclpy.signals import SignalHandlerOptions
     from std_msgs.msg import UInt64
@@ -481,9 +503,13 @@ def main() -> None:
     publisher = node.create_publisher(UInt64, MOTION_PERMIT_TOPIC, 1)
     motor = None
     intentional_exit = Event()
+    camera_node = Path(get_package_prefix("usb_cam")) / "lib/usb_cam/usb_cam_node_exe"
     camera_preview = CameraPreview(
-        lambda: Popen(["ros2", "launch", str(PROJECT / "launch/rover_camera_web.launch.py"),
-                       "start_web:=false"], start_new_session=True),
+        lambda: Popen(["nice", "-n", "5", str(camera_node), "--ros-args",
+                       "-r", "__node:=usb_cam", "-r", "__ns:=/camera",
+                       "--params-file", str(PROJECT / "config/usb_cam_node.yaml"),
+                       "-p", "camera_info_url:=" + (PROJECT / "config/rover_usb_camera.yaml").as_uri()],
+                      start_new_session=True),
         lambda process: stop_process(process, timeout=5),
     )
     try:

@@ -125,8 +125,11 @@ def ros_runtime(navigation_enabled=False, exploration_enabled=True, test_enabled
     class ControlTransformListener(TransformListener):
         def __init__(self, buffer, node) -> None:
             self.links = {}
-            # Keep recent TF history for scan-time lookups without draining a backlog of stale samples.
-            super().__init__(buffer, node, qos=QoSProfile(depth=10, durability=DurabilityPolicy.VOLATILE))
+            # Live TF can skip lost samples. Static transforms retain the latched listener QoS.
+            qos = QoSProfile(depth=10, durability=DurabilityPolicy.VOLATILE)
+            if managed:
+                qos.reliability = ReliabilityPolicy.BEST_EFFORT
+            super().__init__(buffer, node, qos=qos)
 
         def callback(self, message) -> None:
             received = time.time_ns()
@@ -139,7 +142,7 @@ def ros_runtime(navigation_enabled=False, exploration_enabled=True, test_enabled
                         self.links[link] = stamp, received
 
     class RosStateNode(Node):
-        def __init__(self, tf_node, control_node) -> None:
+        def __init__(self, tf_node, sensor_node, control_node) -> None:
             super().__init__("rover_web_standby" if standby else "rover_web_state")
             self.odom_at = -math.inf
             self._scan_display_at = -math.inf
@@ -159,7 +162,8 @@ def ros_runtime(navigation_enabled=False, exploration_enabled=True, test_enabled
                                  durability=DurabilityPolicy.TRANSIENT_LOCAL)
             self.create_subscription(OccupancyGridMsg, "/map", self.on_map, map_qos)
             latest_sensor = QoSProfile(depth=1, reliability=ReliabilityPolicy.BEST_EFFORT)
-            sensor_node = tf_node if managed else self
+            if sensor_node is None:
+                sensor_node = self
             sensor_node.create_subscription(LaserScan, "/scan", self.on_scan, latest_sensor)
             sensor_node.create_subscription(Odometry, "/odom_rf2o", self.on_laser_odom, latest_sensor)
             if managed:
@@ -169,7 +173,7 @@ def ros_runtime(navigation_enabled=False, exploration_enabled=True, test_enabled
             motion_node.create_subscription(String, "/forward_stop_guard/status", self.on_guard, 10)
             self.tf_buffer = Buffer()
             self.tf_listener = ControlTransformListener(self.tf_buffer, tf_node)
-            tf_node.create_timer(0.2, self.update_pose)
+            self.pose_timer = tf_node.create_timer(0.2, self.update_pose)
 
         def on_odom(self, message) -> None:
             if self.trace is not None:
@@ -335,7 +339,8 @@ def ros_runtime(navigation_enabled=False, exploration_enabled=True, test_enabled
         rclpy.init()
     tf_node = None if standby else Node("rover_web_tf")
     control_node = Node("rover_web_control") if managed and not standby else None
-    node = RosStateNode(tf_node, control_node)
+    sensor_node = Node("rover_web_sensors") if managed and not standby else None
+    node = RosStateNode(tf_node, sensor_node, control_node)
     if operation == "mapping" or (not managed and os.environ.get("ROVER_OPERATOR_SLAM") == "true"):
         from .slam_mapping import SlamMapping
         slam_mapping = SlamMapping(node)
@@ -432,6 +437,12 @@ def ros_runtime(navigation_enabled=False, exploration_enabled=True, test_enabled
         tf_executor.add_node(tf_node)
         tf_thread = Thread(target=tf_executor.spin, name="rover-web-tf", daemon=True)
         tf_thread.start()
+    sensor_executor = sensor_thread = None
+    if sensor_node is not None:
+        sensor_executor = SingleThreadedExecutor()
+        sensor_executor.add_node(sensor_node)
+        sensor_thread = Thread(target=sensor_executor.spin, name="rover-web-sensors", daemon=True)
+        sensor_thread.start()
     control_executor = control_thread = None
     if control_node is not None:
         control_executor = SingleThreadedExecutor()
@@ -458,6 +469,7 @@ def ros_runtime(navigation_enabled=False, exploration_enabled=True, test_enabled
 
     def alive() -> bool:
         return (ros_thread.is_alive() and (tf_thread is None or tf_thread.is_alive()) and
+                (sensor_thread is None or sensor_thread.is_alive()) and
                 (control_thread is None or control_thread.is_alive()))
 
     def ready() -> bool:
@@ -474,6 +486,8 @@ def ros_runtime(navigation_enabled=False, exploration_enabled=True, test_enabled
                          navigation_only=navigation_only, navigation_limit_m=1.10 if hold_resume_test else .70,
                          forward_test_goal_m=1.0 if hold_resume_test and short_navigation else None,
                          trace=node.trace)
+        if managed and not standby:
+            app.state.stop_pose_updates = node.pose_timer.cancel
         yield app, ready, alive
     finally:
         if operator is not None:
@@ -484,6 +498,10 @@ def ros_runtime(navigation_enabled=False, exploration_enabled=True, test_enabled
             control_node.destroy_node()
         executor.shutdown()
         ros_thread.join()
+        if sensor_executor is not None:
+            sensor_executor.shutdown()
+            sensor_thread.join()
+            sensor_node.destroy_node()
         if tf_executor is not None:
             tf_executor.shutdown()
             tf_thread.join()

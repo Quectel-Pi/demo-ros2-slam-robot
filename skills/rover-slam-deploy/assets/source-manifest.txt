@@ -24,6 +24,7 @@ config/rover_slam.yaml
 config/rover_corridor_costmap.yaml
 config/rover_fastdds.xml
 config/rover_usb_camera.yaml
+config/usb_cam_node.yaml
 config/navigate_hold_resume.xml
 config/navigate_through_poses.xml
 config/navigate_to_frontier.xml

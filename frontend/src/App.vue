@@ -34,6 +34,30 @@ const yaw = ref(0)
 const held = ref<Direction | null>(null)
 const pending = ref(false)
 const cameraFailed = ref(false)
+const landscape = window.matchMedia('(orientation: landscape) and (max-height: 700px)')
+const useFrames = ref(landscape.matches)
+const visible = ref(!document.hidden)
+const frameNumber = ref(0)
+let cameraTimer: number
+function onOrientation() { useFrames.value = landscape.matches }
+
+function nextFrame() {
+  clearTimeout(cameraTimer)
+  frameNumber.value++
+  cameraTimer = window.setTimeout(cameraError, 2000)
+}
+
+function cameraLoaded() {
+  if (!useFrames.value) return
+  clearTimeout(cameraTimer)
+  cameraTimer = window.setTimeout(nextFrame, 125)
+}
+
+function cameraError() {
+  clearTimeout(cameraTimer)
+  cameraFailed.value = true
+  cameraTimer = window.setTimeout(() => { cameraFailed.value = false }, 1000)
+}
 const mapName = ref('')
 const savedMaps = ref<string[]>([])
 const mapsWithoutPreview = ref<string[]>([])
@@ -192,7 +216,8 @@ const goalStartNotice = computed(() => {
   if (status.value.navigation_server_ready === false) return t('Nav2 is unavailable')
   return ''
 })
-const cameraReady = computed(() => online.value && state.value?.camera?.available && !cameraFailed.value)
+const previewActive = computed(() => tab.value === 'camera' && visible.value && online.value && state.value?.camera?.available)
+const cameraReady = computed(() => previewActive.value && !cameraFailed.value)
 const pickingPose = computed(() => picking.value === 'pose' || picking.value === 'resume')
 const previewPose = computed<Pose | null>(() => {
   const map = previewGrid.value ?? grid.value
@@ -253,6 +278,7 @@ function selectTab(value: Tab) {
 function onHash() { tab.value = readTab() }
 function onHidden() {
   if (document.hidden) releaseDrive()
+  visible.value = !document.hidden
   watchCamera(tab.value === 'camera' && !document.hidden)
 }
 
@@ -275,7 +301,7 @@ async function enterFullscreen() {
   try {
     await document.documentElement.requestFullscreen({ navigationUI: 'hide' })
   } catch {
-    message.value = 'Could not enter fullscreen'
+    return
   }
 }
 
@@ -490,7 +516,13 @@ watch([tab, online, sessionIdle], async ([page, connected, idle], _, onCleanup) 
   if (current && saved?.grid) standbyMap.value = saved
 })
 watch(manualReady, (ready) => { if (!ready) releaseDrive() })
-watch(() => state.value?.camera?.generation, () => { cameraFailed.value = false })
+watch([previewActive, useFrames, () => state.value?.camera?.generation], () => {
+  clearTimeout(cameraTimer)
+  cameraFailed.value = false
+})
+watch([cameraReady, useFrames, () => state.value?.camera?.generation], ([ready, frames]) => {
+  if (ready && frames) nextFrame()
+})
 onMounted(() => {
   lastScrollY = window.scrollY
   window.addEventListener('hashchange', onHash)
@@ -498,6 +530,7 @@ onMounted(() => {
   window.addEventListener('blur', releaseDriveOnBlur)
   window.addEventListener('pagehide', releaseDriveOnBlur)
   document.addEventListener('visibilitychange', onHidden)
+  landscape.addEventListener('change', onOrientation)
   document.addEventListener('fullscreenchange', onFullscreenChange)
   systemTimer = window.setInterval(refreshSystem, 2500)
   void refreshSession().then(() => {
@@ -515,6 +548,8 @@ onUnmounted(() => {
   window.removeEventListener('blur', releaseDriveOnBlur)
   window.removeEventListener('pagehide', releaseDriveOnBlur)
   document.removeEventListener('visibilitychange', onHidden)
+  clearTimeout(cameraTimer)
+  landscape.removeEventListener('change', onOrientation)
   document.removeEventListener('fullscreenchange', onFullscreenChange)
   window.clearInterval(systemTimer)
   window.clearInterval(sessionTimer)
@@ -522,7 +557,7 @@ onUnmounted(() => {
 </script>
 
 <template>
-  <div class="workspace" :class="{ 'header-hidden': headerHidden }">
+  <div class="workspace" :class="{ 'header-hidden': headerHidden, 'camera-view': tab === 'camera' }">
     <header class="topbar">
       <a class="brand" href="#map" @click="selectTab('map')">
         <span class="brand-icon"><Bot :size="24" :stroke-width="2.1" /></span>
@@ -540,10 +575,10 @@ onUnmounted(() => {
           <button type="button" lang="en" :aria-pressed="language === 'en'" @click="setLanguage('en')">EN</button>
         </div>
         <button v-if="fullscreenSupported && !pageFullscreen" class="page-fullscreen" type="button"
-          :aria-label="t('Enter fullscreen')" :title="t('Enter fullscreen')" @click="enterFullscreen">
+          :aria-label="t('Enter fullscreen')" @click="enterFullscreen">
           <Maximize :size="17" />
         </button>
-        <button class="estop" type="button" :disabled="!online || (!caps.operator && !simulation)" @click="emergency()">
+        <button class="estop" type="button" :disabled="session?.state === 'standby' || !online || (!caps.operator && !simulation)" @click="emergency()">
           <CircleStop :size="18" /><span>{{ t('E-stop') }}</span>
         </button>
       </div>
@@ -552,7 +587,8 @@ onUnmounted(() => {
     <main>
       <div v-if="estopped" class="alert emergency" role="status">
         <CircleStop :size="17" /><span>{{ t('Emergency stop is latched.') }}</span>
-        <button type="button" class="button" @click="emergency(true)">{{ t('Reset E-stop') }}</button>
+        <span v-if="session?.state === 'standby'">{{ t('Start a session to reset the emergency stop.') }}</span>
+        <button v-else type="button" class="button" @click="emergency(true)">{{ t('Reset E-stop') }}</button>
       </div>
       <div v-if="(message && message !== navigationFailure?.reason) || serverIssue" class="alert" role="status">
         <Activity :size="16" /><span>{{ message && message !== navigationFailure?.reason ? noticeText(message) : serverIssue }}</span>
@@ -697,8 +733,9 @@ onUnmounted(() => {
               <span class="panel-note">{{ t(cameraReady ? 'Streaming' : 'Unavailable') }}</span>
             </div>
             <div class="video">
-              <img v-if="cameraReady" :key="state?.camera?.generation ?? undefined" :src="'/api/robot/camera/stream'" :alt="t('Live USB camera')"
-                @error="cameraFailed = true" />
+              <img v-if="cameraReady" :key="String(state?.camera?.generation) + useFrames"
+                :src="useFrames ? '/api/robot/camera/frame.jpg?n=' + frameNumber : '/api/robot/camera/stream'"
+                :alt="t('Live USB camera')" @load="cameraLoaded" @error="cameraError" />
               <div v-else class="no-video"><VideoOff :size="27" :stroke-width="1.5" /><span>{{ t('Camera unavailable') }}</span>
                 <button v-if="cameraFailed && state?.camera?.available" class="button small" @click="cameraFailed = false">{{ t('Retry stream') }}</button>
               </div>

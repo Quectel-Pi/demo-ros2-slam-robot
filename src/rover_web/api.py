@@ -16,7 +16,7 @@ from urllib.parse import urlsplit
 
 from fastapi import FastAPI, HTTPException, WebSocket, WebSocketDisconnect
 from fastapi.staticfiles import StaticFiles
-from fastapi.responses import FileResponse, JSONResponse, StreamingResponse
+from fastapi.responses import FileResponse, JSONResponse, Response, StreamingResponse
 from pydantic import BaseModel
 from starlette.concurrency import run_in_threadpool
 
@@ -113,6 +113,13 @@ def create_app(simulation: Simulation | None = None,
             @app.get("/api/robot/camera/status")
             def camera_status() -> dict:
                 return camera_frames.status()
+
+            @app.get("/api/robot/camera/frame.jpg")
+            async def camera_frame() -> Response:
+                _, jpeg = camera_frames.latest()
+                if jpeg is None:
+                    raise HTTPException(status_code=503, detail="Camera unavailable")
+                return Response(jpeg, media_type="image/jpeg", headers={"Cache-Control": "no-store"})
 
             @app.get("/api/robot/camera/stream")
             async def camera_stream():
@@ -517,7 +524,7 @@ def create_app(simulation: Simulation | None = None,
 
         @app.get("/operator")
         def operator_page() -> FileResponse:
-            return FileResponse(operator_dir / "index.html")
+            return FileResponse(operator_dir / "index.html", headers={"Cache-Control": "no-cache"})
 
     if test_controller is not None:
         from .test_api import register_test_routes
@@ -528,7 +535,7 @@ def create_app(simulation: Simulation | None = None,
             if operator is not None:
                 if not (operator_dir / "index.html").is_file():
                     raise HTTPException(status_code=503, detail="Build the operator Web application first")
-                return FileResponse(operator_dir / "index.html")
+                return FileResponse(operator_dir / "index.html", headers={"Cache-Control": "no-cache"})
             page = "test.html" if test_controller is not None else "robot.html"
             return FileResponse(web_dir / page)
 

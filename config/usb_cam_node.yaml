@@ -1,0 +1,10 @@
+/camera/usb_cam:
+  ros__parameters:
+    video_device: /dev/video0
+    framerate: 15.0
+    io_method: mmap
+    frame_id: camera_link
+    pixel_format: yuyv2rgb
+    image_width: 640
+    image_height: 480
+    camera_name: rover_usb_camera
