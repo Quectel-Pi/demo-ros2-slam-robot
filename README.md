@@ -6,9 +6,11 @@
 
 This demo is built on the Quectel Pi M2 development board with a Slamtec RPLIDAR C1, an MPU6050 IMU, a USB camera and a Hiwonder mecanum-wheel chassis. Without wheel encoders, it estimates motion through RF2O laser odometry fused with IMU data by an EKF, and provides indoor 2D mapping, autonomous localization/navigation and Frontier exploration. Users can view the map and robot status, drive manually, save/load maps, send navigation goals and start exploration from a phone or PC browser.
 
-![Space exploration robot](assets/demo_robot.png)
+![Space exploration robot](assets/demo_car.jpg)
 
-**Demo video:** `飞书20261204-172240.mp4`
+**Demo video:** [Watch the demo](assets/demo-ros2-slam-robot.mp4)
+
+![Web operator UI with live SLAM](assets/demo-ros2-slam-robot.jpg)
 
 ---
 
