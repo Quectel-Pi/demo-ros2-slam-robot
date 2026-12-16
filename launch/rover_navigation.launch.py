@@ -1,3 +1,4 @@
+# Wire the selected localization source to route planning and the velocity output chain.
 """Online mapping or known-map localization with Nav2 and an opt-in motor bridge."""
 
 import math
@@ -21,6 +22,7 @@ from launch_ros.parameter_descriptions import ParameterFile, ParameterValue
 MEASURED_FOOTPRINT = "[[0.11, 0.10], [0.11, -0.10], [-0.14, -0.10], [-0.14, 0.10]]"
 
 
+# Fail on unexpected exits and attempt a separate zero-duty stop if the motor bridge died.
 def _unexpected_exit(event, context):
     if context.is_shutdown:
         return []
@@ -35,6 +37,7 @@ def _unexpected_exit(event, context):
         f"Navigation component {event.process_name} exited unexpectedly ({event.returncode})")
 
 
+# Resolve the selected mode before wiring Nav2, localization, velocity topics and optional guards.
 def _navigation_actions(context):
     project = Path(__file__).resolve().parent.parent
     radius = float(LaunchConfiguration("robot_radius").perform(context))
@@ -255,6 +258,7 @@ def _navigation_actions(context):
     ]
 
 
+# Declare runtime options and defer node construction until launch arguments are available.
 def generate_launch_description():
     project = Path(__file__).resolve().parent.parent
     return LaunchDescription([

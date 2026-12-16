@@ -1,3 +1,4 @@
+# Translate vehicle motion into wheel duties while keeping feedback and stop logic testable.
 """Pure control logic using ROS REP-103 body axes and FL, FR, RL, RR order.
 
 The installed rollers are FL/RR backslash and FR/RL slash as viewed from above.
@@ -14,6 +15,7 @@ from pathlib import Path
 ZERO = (0.0, 0.0, 0.0, 0.0)
 
 
+# Collect chassis geometry, motor wiring, duty limits and yaw tuning.
 @dataclass(frozen=True)
 class DriveConfig:
     wheelbase_x_m: float
@@ -41,6 +43,7 @@ class DriveConfig:
     yaw_breakaway_rate: float = 0.05
     yaw_breakaway_hold_s: float = 0.0
 
+    # Read drive settings from disk and validate them before use.
     @classmethod
     def load(cls, path: str | Path) -> "DriveConfig":
         data = json.loads(Path(path).read_text(encoding="utf-8"))
@@ -50,6 +53,7 @@ class DriveConfig:
         config.validate()
         return config
 
+    # Check physical limits and wiring so each wheel maps to a valid channel.
     def validate(self) -> None:
         positive = (
             self.wheelbase_x_m, self.wheelbase_y_m, self.max_vx_mps,
@@ -81,6 +85,7 @@ class DriveConfig:
             raise ValueError("yaw_imu_timeout_s must be positive")
 
 
+# Convert body translation and rotation into four bounded motor duties.
 def mix_velocity(vx: float, vy: float, wz: float, config: DriveConfig) -> tuple[float, ...]:
     """Return four open-loop duty targets in wheel order FL, FR, RL, RR.
 
@@ -93,10 +98,12 @@ def mix_velocity(vx: float, vy: float, wz: float, config: DriveConfig) -> tuple[
     vy = max(-config.max_vy_mps, min(config.max_vy_mps, vy))
     wz = max(-config.max_wz_radps, min(config.max_wz_radps, wz))
     arm = config.wheelbase_x_m + config.wheelbase_y_m
+    # Wheel order is front left, front right, rear left, rear right. Lateral motion reverses each diagonal pair.
     wheel_mps = (vx - vy - arm * wz, vx + vy + arm * wz,
                  vx + vy - arm * wz, vx - vy + arm * wz)
     raw = tuple(100 * speed / config.wheel_speed_at_full_duty_mps for speed in wheel_mps)
     peak = max(abs(value) for value in raw)
+    # Scale all four wheels together to preserve the ratio between translation and rotation.
     scale = min(1.0, config.duty_limit_pct / peak) if peak else 1.0
     duties = tuple(value * scale for value in raw)
     if config.deadzone_pct:
@@ -110,9 +117,11 @@ def mix_velocity(vx: float, vy: float, wz: float, config: DriveConfig) -> tuple[
     return duties
 
 
+# Use measured rotation to correct the requested turn rate.
 class YawController:
     """Feedforward plus PI yaw-rate correction from the measured body yaw rate."""
 
+    # Keep feedback gains and the accumulated yaw error between samples.
     def __init__(self, config: DriveConfig) -> None:
         self.config = config
         self._integral = 0.0
@@ -120,12 +129,14 @@ class YawController:
         self._breakaway_until = 0.0
         self._last_motion_at = 0.0
 
+    # Discard past error when a turn ends or changes direction.
     def reset(self) -> None:
         self._integral = 0.0
         self._last_at = None
         self._breakaway_until = 0.0
         self._last_motion_at = 0.0
 
+    # Combine feedforward and measured yaw error within the configured limits.
     def update(self, target_wz: float, measured_wz: float, now: float) -> float:
         if not math.isfinite(target_wz) or not math.isfinite(measured_wz):
             raise ValueError("yaw targets and measurements must be finite")
@@ -151,6 +162,7 @@ class YawController:
         return max(-bound, min(bound, mixed))
 
 
+# Choose the yaw input to the wheel mixer according to feedback availability.
 def yaw_command(vx: float, vy: float, wz: float, measured_wz: float | None,
                 yaw: YawController, now: float) -> float:
     """Return the yaw command for the mixer.
@@ -168,15 +180,18 @@ def yaw_command(vx: float, vy: float, wz: float, measured_wz: float | None,
     return yaw.update(wz, measured_wz, now)
 
 
+# Own the latest wheel target, command timeout and emergency latch.
 class Controller:
     """Latched E-stop and monotonic command watchdog, independent of ROS."""
 
+    # Start with no active wheel target.
     def __init__(self, config: DriveConfig) -> None:
         self.config = config
         self._target = ZERO
         self._last_command_at: float | None = None
         self.estopped = False
 
+    # Convert an accepted velocity into a timed wheel target.
     def command(self, vx: float, vy: float, wz: float, now: float) -> None:
         if self.estopped:
             raise RuntimeError("Emergency stop is latched")
@@ -186,6 +201,7 @@ class Controller:
         self._target = target
         self._last_command_at = now
 
+    # Return zero when the stop latch or command timeout prevents motion.
     def output(self, now: float) -> tuple[float, ...]:
         if self.estopped or self._last_command_at is None:
             return ZERO
@@ -193,14 +209,17 @@ class Controller:
             return ZERO
         return self._target
 
+    # Latch the stop so later velocity commands cannot restart motion.
     def emergency_stop(self) -> None:
         self.estopped = True
         self.stop()
 
+    # Discard the target while leaving the emergency latch unchanged.
     def stop(self) -> None:
         self._target = ZERO
         self._last_command_at = None
 
+    # Allow new commands after a reset without replaying an old target.
     def reset_emergency_stop(self) -> None:
         self.estopped = False
         self.stop()

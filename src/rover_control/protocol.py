@@ -1,9 +1,11 @@
+# Encode motor requests and decode the board's incoming telemetry stream.
 """Minimal Hiwonder Model A open-loop duty packet encoder."""
 
 import math
 import struct
 
 
+# Calculate the checksum for the board protocol.
 def crc8(data: bytes) -> int:
     # Reflected CRC-8 polynomial 0x8C, matching the board SDK lookup table.
     checksum = 0
@@ -14,6 +16,7 @@ def crc8(data: bytes) -> int:
     return checksum
 
 
+# Extract the voltage reading from a battery telemetry payload.
 def battery_voltage(payload: bytes) -> float:
     if len(payload) < 3 or payload[0] != 4:
         raise ValueError("Expected a SYS battery report: subtype 4 and uint16 millivolts")
@@ -23,6 +26,7 @@ def battery_voltage(payload: bytes) -> float:
     return millivolts / 1000.0
 
 
+# Encode four driver channel duties into one serial frame.
 def motor_duty_packet(duties: tuple[float, ...]) -> bytes:
     """Encode M1..M4 duty values; zero means stop (never speed PID)."""
     if len(duties) != 4 or not all(math.isfinite(v) and -100 <= v <= 100 for v in duties):
@@ -34,12 +38,15 @@ def motor_duty_packet(duties: tuple[float, ...]) -> bytes:
     return b"\xaa\x55" + body + bytes((crc8(body),))
 
 
+# Recover complete telemetry frames from arbitrary serial chunks.
 class FrameParser:
     """Extract CRC-checked board reports from a potentially fragmented stream."""
 
+    # Start with an empty input buffer.
     def __init__(self) -> None:
         self.buffer = bytearray()
 
+    # Keep incomplete bytes for the next read and yield validated frames.
     def feed(self, data: bytes) -> list[tuple[int, bytes]]:
         self.buffer.extend(data)
         if len(self.buffer) > 4096:

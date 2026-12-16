@@ -1,3 +1,4 @@
+# Route manual and autonomous commands through the operator's readiness checks.
 """Arbitrate the production Web and Nav2 velocity sources."""
 
 import math
@@ -23,7 +24,9 @@ CONTROLS = {
 }
 
 
+# Decide which velocity source may move the rover on each cycle.
 class OperatorControl:
+    # Initialize ownership, input timestamps and optional saved-map checks.
     def __init__(self, adapter, write_velocity, motor_available, stop_autonomy,
                  *, hardware: bool = False, clock=time.monotonic, mapping_ready=lambda: True,
                  known_map: bool = False) -> None:
@@ -56,10 +59,12 @@ class OperatorControl:
         self.map_wait_at = None
         self.fault = None
 
+    # Record when a valid laser sweep reached the controller.
     def mark_scan(self) -> None:
         with self.lock:
             self.scan_at = self.clock()
 
+    # Track position availability and count distinct pose updates.
     def mark_pose(self, fresh: bool, stamp: int | None = None, *, issue: str | None = None) -> None:
         with self.lock:
             self.pose_at = self.clock() if fresh else -math.inf
@@ -68,6 +73,7 @@ class OperatorControl:
                 self.pose_stamp = stamp
                 self.pose_revision += 1
 
+    # Remember the latest guard state and when it was produced.
     def mark_guard(self, state: str, stamp: int) -> None:
         with self.lock:
             if stamp <= self.guard_stamp:
@@ -81,6 +87,7 @@ class OperatorControl:
             if state == "HOLD" and self.auto_owner is not None:
                 self.write_velocity(STOPPED)
 
+    # Accept a navigation velocity only if its timing and control state allow it.
     def offer_navigation(self, values, *, stamp: int = 0, age: float = 0.0) -> None:
         if not all(map(math.isfinite, values)):
             return
@@ -98,9 +105,11 @@ class OperatorControl:
             if stamp and self.nav_cmd == STOPPED and self.auto_owner is not None:
                 self.write_velocity(STOPPED)
 
+    # Check whether a manual command is still within its control window.
     def _manual_live(self, now) -> bool:
         return self.manual_owner is not None and now - self.manual_at < MANUAL_TIMEOUT
 
+    # Report whether the current operation should remain active.
     def operation_in_use(self) -> bool | None:
         if not self.lock.acquire(blocking=False):
             return None
@@ -109,16 +118,20 @@ class OperatorControl:
         finally:
             self.lock.release()
 
+    # Require a usable motor bridge, ready mapping state and a clear stop latch.
     def _motion_available(self) -> bool:
         return not self.estopped and self.motor_available() and self.mapping_ready()
 
+    # Add recent lidar to the basic motion requirements.
     def _base_ready(self, now) -> bool:
         return self._motion_available() and now - self.scan_at < SENSOR_TIMEOUT
 
+    # Require a map and a recent localized pose for autonomous motion.
     def _auto_ready(self, now, grid) -> bool:
         return (self._base_ready(now) and not self.needs_initial_pose and grid is not None
                 and now - self.pose_at < SENSOR_TIMEOUT)
 
+    # Read the saved-map verdict only when the current pose is usable.
     def _map_status(self, now, grid) -> str | None:
         if self.saved_map_match is None:
             return None
@@ -126,6 +139,7 @@ class OperatorControl:
             return "checking"
         return self.saved_map_match.status(grid, now)
 
+    # Explain which condition prevents a browser from starting autonomous control.
     def check_autonomy(self, owner: str) -> None:
         grid, _, _ = self.adapter.planning_state()
         with self.lock:
@@ -145,6 +159,7 @@ class OperatorControl:
             if self._manual_live(now) or self.auto_owner not in (None, owner):
                 raise RuntimeError("Motion is in use by another control mode or browser")
 
+    # Assign autonomous ownership and initialize its timing state.
     def begin_autonomy(self, owner: str) -> None:
         with self.lock:
             now = self.clock()
@@ -159,6 +174,7 @@ class OperatorControl:
             self.input_gap = None
             self.fault = None
 
+    # Check whether exploration has the inputs needed to choose another goal.
     def exploration_selection_ready(self) -> bool:
         grid, _, _ = self.adapter.planning_state()
         with self.lock:
@@ -166,12 +182,14 @@ class OperatorControl:
             return (self.auto_owner is not None and now - self.auto_at < SESSION_TIMEOUT
                     and self.input_wait_at is None and self._auto_ready(now, grid))
 
+    # Refresh the control session belonging to the sending browser.
     def heartbeat(self, owner: str) -> None:
         with self.lock:
             now = self.clock()
             if self.auto_owner == owner and now - self.auto_at < SESSION_TIMEOUT:
                 self.auto_at = now
 
+    # Validate a manual direction and update its owner's drive request.
     def drive(self, owner: str, control: str) -> None:
         if control == "stop":
             self.revoke_manual(owner)
@@ -193,12 +211,14 @@ class OperatorControl:
             self.manual_cmd = CONTROLS[control]
             self.fault = None
 
+    # End manual control for the matching browser.
     def revoke_manual(self, owner: str) -> None:
         with self.lock:
             if self.manual_owner == owner:
                 self.manual_owner = None
                 self.write_velocity(STOPPED)
 
+    # Withdraw autonomous control and discard its cached motion.
     def revoke_autonomy(self, owner: str | None = None) -> None:
         with self.lock:
             if self.auto_owner is not None and owner in (None, self.auto_owner):
@@ -208,6 +228,7 @@ class OperatorControl:
                 self.map_wait_at = None
                 self.write_velocity(STOPPED)
 
+    # Record a latched stop and revoke active motion.
     def latch(self, reason: str | None = None) -> None:
         with self.lock:
             self.estopped = True
@@ -219,6 +240,7 @@ class OperatorControl:
                 self.fault = reason
             self.write_velocity(STOPPED)
 
+    # Select a safe command or stop reason from ownership, fresh inputs and task state.
     def tick(self, exploring: bool, cancelling: bool = False, selecting: bool = False) -> None:
         grid, _, goal = self.adapter.planning_state()
         now = self.clock()
@@ -253,6 +275,7 @@ class OperatorControl:
                         self.first_recovered_pose_revision = None
                     elif self.first_recovered_pose_revision is None:
                         self.first_recovered_pose_revision = self.pose_revision
+                    # Wait for another distinct pose and discard the velocity cached before the interruption.
                     elif self.pose_revision > self.first_recovered_pose_revision:
                         self.input_wait_at = None
                         self.input_gap = None
@@ -293,6 +316,7 @@ class OperatorControl:
         if stop_reason:
             self.stop_autonomy(stop_reason)
 
+    # Expose control availability, mode and map checks for the requesting client.
     def snapshot(self, owner: str | None = None) -> dict:
         grid, _, goal = self.adapter.planning_state()
         with self.lock:
@@ -320,7 +344,9 @@ class OperatorControl:
             }
 
 
+# Connect operator decisions to ROS topics, localization and motor services.
 class RosOperator:
+    # Wire control callbacks and services according to standby or active mode.
     def __init__(self, node, adapter, navigation, exploration, *,
                  hardware: bool, known_map: bool, guarded: bool = False, loaded_map=None,
                  slam_mapping=None, standby: bool = False, stamped_guard: bool = False,
@@ -387,6 +413,7 @@ class RosOperator:
             node.create_subscription(PoseWithCovarianceStamped, "/amcl_pose", self.on_amcl, 10)
             node.create_timer(0.4, self.update_localization)
 
+    # Propagate a motor bridge fault into the operator stop state.
     def on_motor_fault(self, message) -> None:
         if not message.data:
             if self.standby:
@@ -399,6 +426,7 @@ class RosOperator:
             self.exploration.release_policy.disarm()
         self.cancel(message.data)
 
+    # Send the selected body velocity to the motor command topic.
     def publish(self, values) -> None:
         if self.publisher is None:
             return
@@ -406,9 +434,11 @@ class RosOperator:
         command.linear.x, command.linear.y, command.angular.z = values
         self.publisher.publish(command)
 
+    # Pass an unstamped navigation command into arbitration.
     def on_nav(self, msg) -> None:
         self.control.offer_navigation((msg.linear.x, msg.linear.y, msg.angular.z))
 
+    # Use the guard timestamp to reject delayed navigation commands.
     def on_stamped_nav(self, msg) -> None:
         trace = getattr(self.node, "trace", None)
         if trace is not None:
@@ -419,6 +449,7 @@ class RosOperator:
             twist = msg.twist
             self.control.offer_navigation((twist.linear.x, twist.linear.y, twist.angular.z), stamp=stamp, age=age)
 
+    # Cache the route for display on the map.
     def on_path(self, msg) -> None:
         if msg.header.frame_id != "map":
             return
@@ -432,6 +463,7 @@ class RosOperator:
             with self.detail_lock:
                 self.path, self.path_at, self.path_goal = tuple(points), time.monotonic(), goal["goal_id"]
 
+    # Collect relevant navigation warnings from ROS logs.
     def on_log(self, msg) -> None:
         name = msg.name.rsplit(".", 1)[0] if "." in msg.name else msg.name
         trace = getattr(self.node, "trace", None)
@@ -463,23 +495,27 @@ class RosOperator:
                                   "level": "Error" if msg.level >= 40 else "Warning",
                                   "message": msg.msg[:240]})
 
+    # Return the current path for the Web snapshot.
     def route(self) -> tuple:
         _, _, goal = self.adapter.planning_state()
         with self.detail_lock:
             return self.path if (goal["status"] in ACTIVE_GOAL and goal["goal_id"] == self.path_goal
                                  and time.monotonic() - self.path_at < 2) else ()
 
+    # Return uptime, active ROS node names and recent logs for the system panel.
     def system(self) -> dict:
         with self.detail_lock:
             logs = list(reversed(self.logs))
         return {"uptime_s": int(time.monotonic() - self.control.started),
                 "nodes": sorted(set(self.node.get_node_names())), "logs": logs}
 
+    # Update ROS-side control and handle task interruptions.
     def tick(self) -> None:
         state = self.exploration.snapshot()["status"] if self.exploration is not None else "idle"
         self.control.tick(state in ("selecting", "goal_in_flight", "cancelling"),
                           cancelling=state == "cancelling", selecting=state == "selecting")
 
+    # Forward cancellation to the appropriate active task.
     def cancel(self, reason: str) -> None:
         try:
             exploring = self.exploration is not None and self.exploration.is_active()
@@ -534,6 +570,7 @@ class RosOperator:
         except RuntimeError:
             pass
 
+    # Coordinate emergency stop or reset with the motor bridge.
     def emergency(self, reset: bool) -> dict:
         if reset:
             if self.adapter.planning_state()[2]["status"] in ACTIVE_GOAL:
@@ -561,6 +598,7 @@ class RosOperator:
             raise RuntimeError(response.message)
         return {"message": response.message, "latched": not reset}
 
+    # Request a saved map and reset localization state for the new environment.
     def load_map(self, yaml_path) -> None:
         if not self.known_map:
             raise RuntimeError("Live SLAM is running. Use known-map mode to replace the navigation map")
@@ -586,6 +624,7 @@ class RosOperator:
         with self.control.lock:
             self.map_load_unconfirmed = False
 
+    # Publish the operator's starting position and heading for localization.
     def set_initial_pose(self, x: float, y: float, yaw: float) -> None:
         if not self.known_map or not all(map(math.isfinite, (x, y, yaw))):
             raise ValueError("A finite initial pose in known-map mode is required")
@@ -609,6 +648,7 @@ class RosOperator:
             self.control.saved_map_match.reset()
             self.adapter.clear_pose()
 
+    # Track localization updates from AMCL.
     def on_amcl(self, message) -> None:
         stamp = message.header.stamp.sec * 10**9 + message.header.stamp.nanosec
         with self.control.lock:
@@ -617,6 +657,7 @@ class RosOperator:
             self.initial_stamp = None
             self.initial_confirmed_at = stamp
 
+    # Compare current laser evidence with the selected saved map.
     def on_map_scan(self, stamp: int, points, transform, *, received_at: float | None = None) -> None:
         with self.control.lock:
             initial = self.initial_confirmed_at
@@ -638,6 +679,7 @@ class RosOperator:
                     trace.offer("saved_map_match", {**metrics, "result": result,
                                                   "consecutive": self.control.saved_map_match.consecutive})
 
+    # Update readiness while waiting for localization and map agreement.
     def update_localization(self) -> None:
         with self.control.lock:
             if self.pending_pose is not None:
@@ -672,6 +714,7 @@ class RosOperator:
             self.control.needs_initial_pose = not self.navigation_active
 
 
+# Convert a service reply or failure into an operator response.
 def service_result(client, request, *, timeout_s: float = 4.0):
     if not client.service_is_ready():
         raise RuntimeError("Robot service unavailable")

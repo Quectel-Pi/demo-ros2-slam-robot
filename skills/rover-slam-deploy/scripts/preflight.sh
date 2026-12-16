@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# 只读预检：确认板端具备部署和待机运行的全部条件。不启停服务、不读写运行数据。
+# Check deployment and standby prerequisites without changing services or runtime data.
 set -Eeuo pipefail
 
 here=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)

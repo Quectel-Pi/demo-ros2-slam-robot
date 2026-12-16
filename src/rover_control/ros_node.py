@@ -1,3 +1,4 @@
+# Bridge operator velocity requests to the configured motor transport.
 """Optional ROS 2 adapter for geometry_msgs/Twist on /cmd_vel."""
 
 from __future__ import annotations
@@ -15,6 +16,7 @@ MOTION_PERMIT_TOPIC = "/motor/operation_permit"
 MOTION_PERMIT_S = 0.35
 
 
+# Parse motor bridge options and run the selected hardware or dry-run transport.
 def main() -> None:
     parser = argparse.ArgumentParser(description="Mecanum motor bridge")
     parser.add_argument("--config", required=True, help="Path to config.json")
@@ -40,7 +42,9 @@ def main() -> None:
     controller = Controller(config)
     transport = SerialTransport(config) if config.hardware_enabled else DryRunTransport(config)
 
+    # Combine commands, permits and feedback before sending wheel duties.
     class MotorBridge(Node):
+        # Set up the controller, watchdogs, subscriptions and periodic output.
         def __init__(self) -> None:
             super().__init__("hiwonder_motor_bridge")
             latest_sensor = QoSProfile(depth=1, reliability=ReliabilityPolicy.BEST_EFFORT)
@@ -93,6 +97,7 @@ def main() -> None:
             mode = "hardware" if config.hardware_enabled else "dry run"
             self.get_logger().info(f"Motor bridge ready ({mode}); cmd timeout {config.command_timeout_s}s")
 
+        # Cache an eligible velocity and reset yaw feedback on a direction change.
         def on_cmd_vel(self, msg: Twist) -> None:
             now = time.monotonic()
             if not self._motion_allowed(now):
@@ -110,17 +115,21 @@ def main() -> None:
             self._command = command
             self._command_at = now
 
+        # Check whether this mode needs a live operation permit.
         def _motion_allowed(self, now: float) -> bool:
             return not args.session_permit or now < self._permit_until
 
+        # Validate the absolute deadline sent by the operation supervisor.
         def on_permit(self, msg) -> None:
             now = time.monotonic()
+            # Check the previous deadline first so a late renewal cannot conceal an expired permit.
             self._expire_permit(now)
             deadline = msg.data / 1e9
             self._permit_until = deadline if 0 < deadline - now <= MOTION_PERMIT_S else 0.0
             if not self._motion_allowed(now):
                 self._clear_operation()
 
+        # Latch an expired permit and notify the operator of the fault.
         def _expire_permit(self, now: float) -> None:
             if args.session_permit and 0 < self._permit_until <= now:
                 self._permit_until = 0.0
@@ -128,6 +137,7 @@ def main() -> None:
                 controller.emergency_stop()
                 self.safety_fault.publish(String(data="Operation permit expired"))
 
+        # Forget motion and navigation state when permission ends.
         def _clear_operation(self) -> None:
             self._command = None
             self._navigation_ready = False
@@ -135,6 +145,7 @@ def main() -> None:
             self.yaw.reset()
             controller.stop()
 
+        # Track the availability of inputs needed for navigation.
         def on_navigation_input(self, source, msg) -> bool:
             stamp = msg.header.stamp.sec * 1_000_000_000 + msg.header.stamp.nanosec
             age = (self.get_clock().now().nanoseconds - stamp) / 1e9
@@ -146,6 +157,7 @@ def main() -> None:
             self._input_samples[source] = (stamp, received)
             return True
 
+        # Identify navigation inputs that have exceeded their allowed age.
         def _stale_navigation_inputs(self, now):
             if not self._input_timeouts:
                 return []
@@ -158,6 +170,7 @@ def main() -> None:
                     stale.append(source)
             return stale
 
+        # Store measured yaw rate for feedback and track its freshness.
         def on_imu(self, msg: Imu) -> None:
             if args.require_navigation_sensors and (
                     not math.isfinite(msg.angular_velocity.z)
@@ -166,6 +179,7 @@ def main() -> None:
             self._imu_wz = msg.angular_velocity.z
             self._imu_at = time.monotonic()
 
+        # Immediately latch the stop on an emergency request.
         def on_estop(self, request, response):
             controller.emergency_stop()
             self._command = None
@@ -184,6 +198,7 @@ def main() -> None:
                 response.message = f"Stop command failed: {exc}"
             return response
 
+        # Handle an explicit reset request and report the result.
         def on_reset(self, request, response):
             now = time.monotonic()
             if not self._motion_allowed(now):
@@ -208,12 +223,14 @@ def main() -> None:
             response.message = "Emergency stop reset; awaiting a fresh cmd_vel"
             return response
 
+        # Send a zero target directly through the motor transport.
         def _write_zero(self) -> None:
             for attempt in range(4):
                 transport.write(ZERO)
                 if attempt < 3:
                     time.sleep(0.03)
 
+        # Repeat the zero command during shutdown or recovery.
         def _repeat_zero(self) -> None:
             if not self._zero_repeats:
                 return
@@ -226,6 +243,7 @@ def main() -> None:
             if not self._zero_repeats:
                 self._zero_timer.cancel()
 
+        # Handle a communication failure and report the fault.
         def _transport_fault(self, exc) -> None:
             self._zero_timer.cancel()
             self._zero_repeats = 0
@@ -239,6 +257,7 @@ def main() -> None:
                 pass
             self._last_output = ZERO
 
+        # Run watchdog checks, compute wheel duties and update the driver.
         def on_tick(self) -> None:
             now = time.monotonic()
             self._expire_permit(now)
@@ -280,6 +299,7 @@ def main() -> None:
                             "IMU yaw rate unavailable; using open-loop yaw")
                         self._yaw_fallback_logged = True
                 try:
+                    # Keep the original receipt time so repeated control ticks cannot refresh an old command.
                     controller.command(vx, vy, mixed, self._command_at)
                 except (ValueError, RuntimeError) as exc:
                     self.get_logger().warning(str(exc))
@@ -299,6 +319,7 @@ def main() -> None:
             except Exception as exc:
                 self._transport_fault(exc)
 
+        # Stop the wheels and release transport resources before node teardown.
         def destroy_node(self) -> bool:
             controller.emergency_stop()
             try:

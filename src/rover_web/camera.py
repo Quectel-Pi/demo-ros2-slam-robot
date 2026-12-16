@@ -1,3 +1,4 @@
+# Keep image capture independent from the rate at which each browser reads frames.
 """Latest JPEG frame shared between ROS callbacks and Web requests."""
 
 import logging
@@ -12,6 +13,7 @@ CAMERA_IDLE_S = 10.0
 LOG = logging.getLogger("uvicorn.error")
 
 
+# Read CPU counters for camera workload diagnostics.
 def _cpu_ticks():
     try:
         with open("/proc/stat") as stats:
@@ -21,7 +23,9 @@ def _cpu_ticks():
         return None
 
 
+# Share the latest JPEG between the producer and concurrent browser requests.
 class CameraFrameStore:
+    # Start with an empty image and timing history.
     def __init__(self) -> None:
         self._lock = Lock()
         self._frame: bytes | None = None
@@ -29,6 +33,7 @@ class CameraFrameStore:
         self._generation: str | None = None
         self._received_at = 0.0
 
+    # Replace the cached frame and record its arrival.
     def update(self, jpeg: bytes) -> None:
         with self._lock:
             now = time.monotonic()
@@ -38,25 +43,31 @@ class CameraFrameStore:
             self._sequence += 1
             self._received_at = now
 
+    # Check whether the last image is recent enough to display.
     def _fresh(self, now: float) -> bool:
         return self._frame is not None and now - self._received_at <= FRAME_TIMEOUT_S
 
+    # Report camera availability and frame information.
     def status(self) -> dict:
         with self._lock:
             return {"available": self._fresh(time.monotonic()), "generation": self._generation}
 
+    # Return a frame identifier and the available image together.
     def latest(self) -> tuple[int, bytes | None]:
         with self._lock:
             if not self._fresh(time.monotonic()):
                 return self._sequence, None
             return self._sequence, self._frame
 
+    # Invalidate the cached image when capture stops.
     def clear(self) -> None:
         with self._lock:
             self._frame = None
 
 
+# Manage camera capture according to current viewer demand.
 class CameraPreview:
+    # Prepare viewer tracking and the background preview worker.
     def __init__(self, launch, stop):
         self.frames = CameraFrameStore()
         self._launch = launch
@@ -68,6 +79,7 @@ class CameraPreview:
         self._thread = Thread(target=self._run, name="rover-camera-preview")
         self._thread.start()
 
+    # Refresh or remove one browser's request for camera frames.
     def watch(self, client: str, viewing: bool) -> None:
         with self._lock:
             if viewing:
@@ -77,6 +89,7 @@ class CameraPreview:
                 # A tab switch can reuse the device. Lost heartbeats still expire normally.
                 self._idle_until = time.monotonic() + CAMERA_IDLE_S
 
+    # Manage capture while viewers arrive, refresh their interest or leave.
     def _run(self) -> None:
         process = None
         retry = started = 0.0
@@ -135,6 +148,7 @@ class CameraPreview:
                 self._stop(process)
             self.frames.clear()
 
+    # Request worker shutdown and release the preview resources.
     def close(self) -> None:
         self._closed.set()
         self._thread.join()

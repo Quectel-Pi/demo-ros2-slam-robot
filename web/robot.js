@@ -1,3 +1,4 @@
+// Display live robot telemetry, scans and the navigation controls available to this page.
 const canvas = document.getElementById('map');
 const ctx = canvas.getContext('2d');
 const connection = document.getElementById('connection');
@@ -19,6 +20,7 @@ let cameraGeneration = null;
 let laserState = null;
 let laserPending = false;
 
+// Attach or detach the camera feed for the current stream generation.
 function setCameraActive(active, generation = null) {
   if (active === cameraActive && (!active || generation === cameraGeneration)) return;
   cameraActive = active;
@@ -29,6 +31,7 @@ function setCameraActive(active, generation = null) {
   else cameraImage.removeAttribute('src');
 }
 
+// Poll camera availability and update the preview.
 async function refreshCamera() {
   try {
     const response = await fetch('/api/robot/camera/status', { cache: 'no-store' });
@@ -47,6 +50,7 @@ cameraImage.addEventListener('error', () => {
   cameraStatus.textContent = 'Camera stream unavailable';
 });
 
+// Enable page actions according to current robot capabilities and state.
 function updateButtons() {
   if (!navigationEnabled && !explorationEnabled) return;
   const status = currentState?.navigation.status;
@@ -102,6 +106,7 @@ function updateButtons() {
   }
 }
 
+// Draw the received map and robot overlays.
 function draw() {
   const rect = canvas.getBoundingClientRect();
   const dpr = window.devicePixelRatio || 1;
@@ -134,6 +139,7 @@ function draw() {
   ctx.imageSmoothingEnabled = false;
   ctx.drawImage(image, left, top, grid.width * scale, grid.height * scale);
 
+  // Project a map coordinate onto the canvas.
   function mapPoint(point) {
     const dx = point.x - grid.origin.x;
     const dy = point.y - grid.origin.y;
@@ -154,6 +160,7 @@ function draw() {
     });
     ctx.stroke();
   }
+  // Mark a location on the map.
   function marker(point, color, radius) {
     const [px, py] = mapPoint(point);
     ctx.strokeStyle = color;
@@ -172,6 +179,7 @@ function draw() {
   }
 }
 
+// Prepare a canvas for laser data at the current display size.
 function laserCanvas(canvas) {
   const rect = canvas.getBoundingClientRect();
   const dpr = window.devicePixelRatio || 1;
@@ -184,10 +192,12 @@ function laserCanvas(canvas) {
   return { context, width: rect.width, height: rect.height };
 }
 
+// Convert laser coordinates to screen coordinates.
 function laserPoint(x, y, centerX, centerY, scale) {
   return [centerX - y * scale, centerY - x * scale];
 }
 
+// Draw scan returns relative to the sensor view.
 function drawLaser() {
   const scan = laserCanvas(scanCanvas);
   const scanCenterX = scan.width / 2;
@@ -245,6 +255,7 @@ function drawLaser() {
   }
 }
 
+// Fetch laser and odometry data for the scan display.
 async function refreshLaser() {
   if (laserPending) return;
   laserPending = true;
@@ -271,6 +282,7 @@ async function refreshLaser() {
 }
 
 let statePending = false;
+// Refresh the robot state and map view.
 async function refresh() {
   if (statePending) return;
   statePending = true;
@@ -314,6 +326,7 @@ async function refresh() {
   }
 }
 
+// Check navigation support before opening a control session.
 async function connectNavigation() {
   const response = await fetch('/api/robot/capabilities');
   if (!response.ok) return;
@@ -339,6 +352,7 @@ async function connectNavigation() {
   }
   if (explorationEnabled) document.getElementById('exploration-controls').hidden = false;
   const protocol = location.protocol === 'https:' ? 'wss:' : 'ws:';
+  // Connect the browser session used to identify navigation requests.
   function openSession() {
     const socket = new WebSocket(`${protocol}//${location.host}/api/ws`);
     socket.onmessage = (event) => {
@@ -377,6 +391,7 @@ canvas.addEventListener('click', (event) => {
   draw();
 });
 
+// Submit a navigation action with the session identity.
 async function navigationRequest(path, payload) {
   if (!clientId) return;
   try {

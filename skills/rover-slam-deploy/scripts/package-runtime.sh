@@ -1,4 +1,5 @@
 #!/usr/bin/env bash
+# Collect the runtime files for distribution separately from the container image.
 set -euo pipefail
 here=$(cd "$(dirname "$0")" && pwd)
 project=$(cd "$here/../../.." && pwd)

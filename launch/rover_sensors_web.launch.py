@@ -1,3 +1,4 @@
+# Establish local motion estimates before adding global localization or mapping.
 """C1, RF2O, MPU6050, EKF, USB camera and read-only Web."""
 
 from pathlib import Path
@@ -10,6 +11,7 @@ from launch_ros.actions import Node
 from launch_ros.substitutions import FindPackageShare
 
 
+# Wire lidar and IMU inputs to local odometry, then add the requested camera and Web nodes.
 def generate_launch_description():
     project = Path(__file__).resolve().parent.parent
     c1_launch = PathJoinSubstitution([

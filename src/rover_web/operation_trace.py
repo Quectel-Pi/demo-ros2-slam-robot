@@ -1,3 +1,4 @@
+# Correlate motor requests, sensor updates and browser timing within one operation.
 """Record session timing without putting trace file writes on the ROS executor."""
 
 import base64
@@ -12,7 +13,9 @@ import zlib
 LOG = logging.getLogger("uvicorn.error")
 
 
+# Separate timing-sensitive ROS observations from disk output.
 class OperationTrace:
+    # Prepare the event queue and the two trace destinations.
     def __init__(self, paths) -> None:
         self.paths = paths
         self.start = time.monotonic_ns()
@@ -23,18 +26,21 @@ class OperationTrace:
         self.costmap_request = None
         self.thread = Thread(target=self.write, name="rover-operation-trace", daemon=True)
 
+    # Enqueue an observation with its timing information for the writer.
     def offer(self, source, msg) -> None:
         try:
             self.pending.put_nowait((time.monotonic_ns(), time.time_ns(), source, msg))
         except Full:
             self.dropped += 1
 
+    # Signal the writer to drain the queue and finish.
     def close(self) -> None:
         self.done.set()
         self.thread.join(timeout=1.0)
         if self.thread.is_alive():
             LOG.warning("Operation trace writer was still draining at session close")
 
+    # Request a costmap snapshot for a diagnostic event.
     def capture_costmap(self, reason) -> None:
         from nav2_msgs.srv import GetCostmap
 
@@ -42,6 +48,7 @@ class OperationTrace:
                 or self.costmap_request is not None and not self.costmap_request.done()):
             return
 
+        # Handle the asynchronous costmap reply without blocking callbacks.
         def received(future):
             try:
                 self.offer("failed_goal_costmap", (reason, future.result().map))
@@ -51,6 +58,7 @@ class OperationTrace:
         self.costmap_request = self.costmap_client.call_async(GetCostmap.Request())
         self.costmap_request.add_done_callback(received)
 
+    # Separate motion samples from navigation diagnostics and write JSON lines.
     def write(self) -> None:
         motion_path, navigation_path = self.paths
         try:
@@ -111,6 +119,7 @@ class OperationTrace:
             LOG.exception("Operation trace storage unavailable")
 
 
+# Subscribe to the selected topics and return the trace recorder.
 def record_operation(node, paths, *, control_node=None) -> OperationTrace:
     from geometry_msgs.msg import Twist
     from nav_msgs.msg import Path

@@ -1,3 +1,4 @@
+# Convert readings from the IMU driver into timestamped ROS messages.
 """Optional ROS 2 sensor_msgs/Imu publisher; orientation is unavailable."""
 
 from __future__ import annotations
@@ -15,6 +16,7 @@ REOPEN_INTERVAL_S = 0.05
 RECOVERY_SAMPLES = 3
 
 
+# Run the inertial publisher and handle shutdown.
 def main() -> None:
     parser = argparse.ArgumentParser(description="MPU6050 ROS 2 publisher")
     parser.add_argument("--config", required=True, help="Path to imu_config.json")
@@ -44,7 +46,9 @@ def main() -> None:
         from rclpy.node import Node
         from sensor_msgs.msg import Imu
 
+        # Publish acceleration and angular velocity without claiming an orientation estimate.
         class ImuNode(Node):
+            # Configure the sensor, publisher and sampling interval.
             def __init__(self) -> None:
                 super().__init__("mpu6050_driver")
                 self.publisher = self.create_publisher(Imu, "/imu/data", 10)
@@ -56,6 +60,7 @@ def main() -> None:
                 self.create_timer(1.0 / rate, self.publish_sample)
                 self.get_logger().info("MPU6050 ready; orientation unavailable")
 
+            # Timestamp one sensor reading and fill the ROS IMU fields.
             def publish_sample(self) -> None:
                 try:
                     if self.reopen_pending:

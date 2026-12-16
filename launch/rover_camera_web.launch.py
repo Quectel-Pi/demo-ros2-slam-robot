@@ -1,3 +1,4 @@
+# Use this entry point to check camera delivery independently of navigation.
 """USB camera and read-only Web preview."""
 
 from pathlib import Path
@@ -9,6 +10,7 @@ from launch.substitutions import LaunchConfiguration
 from launch_ros.actions import Node
 
 
+# Start the USB camera and expose its frames to the preview page.
 def generate_launch_description():
     camera_info = Path(__file__).resolve().parents[1] / "config" / "rover_usb_camera.yaml"
     return LaunchDescription([

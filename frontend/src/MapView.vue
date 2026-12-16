@@ -1,4 +1,5 @@
 <script setup lang="ts">
+// Render an occupancy grid and convert touch gestures into map positions.
 import { Maximize, Minimize, Minus, Plus, RotateCcw, ScanLine } from 'lucide-vue-next'
 import { computed, onMounted, onUnmounted, ref, watch } from 'vue'
 import { t } from './language'
@@ -23,13 +24,16 @@ let start: Point = { x: 0, y: 0 }
 let frame = 0
 
 const mapScale = computed(() => props.grid ? props.grid.resolution : null)
+// Calculate a scale that fits the whole grid inside the canvas.
 const fit = () => props.grid ? Math.min((width - 24) / props.grid.width, (height - 24) / props.grid.height) : 1
+// Combine fit, user zoom and pan into a single view transform.
 const view = () => {
   const scale = Math.max(0.001, fit()) * zoom
   return { scale, x: (width - (props.grid?.width ?? 0) * scale) / 2 + offset.x,
     y: (height - (props.grid?.height ?? 0) * scale) / 2 + offset.y }
 }
 
+// Cache the occupancy cells as pixels so overlays can redraw independently.
 function updateRaster() {
   const grid = props.grid
   if (!grid || grid.data.length !== grid.width * grid.height) {
@@ -55,6 +59,7 @@ function updateRaster() {
   schedule()
 }
 
+// Draw the map and overlay the route, scan and vehicle markers.
 function draw() {
   const canvas = surface.value
   if (!canvas) return
@@ -73,6 +78,7 @@ function draw() {
   ctx.drawImage(raster, v.x, v.y, grid.width * v.scale, grid.height * v.scale)
   const cosine = Math.cos(grid.origin.yaw)
   const sine = Math.sin(grid.origin.yaw)
+  // Convert a map point in metres into canvas pixels.
   function project(point: Point): Point {
     const dx = point.x - grid!.origin.x
     const dy = point.y - grid!.origin.y
@@ -120,6 +126,7 @@ function draw() {
     ctx.fillStyle = '#ffffff'
     ctx.fill()
   }
+  // Draw a position marker with heading relative to the map origin.
   function drawPose(marker: Pose, color: string, halo: string) {
     const p = project(marker)
     ctx.save()
@@ -147,12 +154,15 @@ function draw() {
   if (props.previewPose) drawPose(props.previewPose, '#7046cb', '#7046cb45')
 }
 
+// Combine repeated redraw requests into one animation frame.
 function schedule() {
   if (frame) return
   frame = requestAnimationFrame(() => { frame = 0; draw() })
 }
 
+// Restore the centred view at its default zoom.
 function reset() { zoom = 1; offset = { x: 0, y: 0 }; schedule() }
+// Zoom around a pointer or moving pinch centre.
 function magnify(factor: number, point = { x: width / 2, y: height / 2 }, moved = point) {
   const before = view()
   const relative = { x: (point.x - before.x) / before.scale, y: (point.y - before.y) / before.scale }
@@ -163,11 +173,13 @@ function magnify(factor: number, point = { x: width / 2, y: height / 2 }, moved 
   schedule()
 }
 
+// Translate a pointer event into coordinates relative to the canvas.
 function position(event: PointerEvent | WheelEvent): Point {
   const box = surface.value!.getBoundingClientRect()
   return { x: event.clientX - box.left, y: event.clientY - box.top }
 }
 
+// Register a pointer at the start of a gesture.
 function down(event: PointerEvent) {
   if (!props.grid || event.button !== 0) return
   const point = position(event)
@@ -177,6 +189,7 @@ function down(event: PointerEvent) {
   surface.value?.setPointerCapture(event.pointerId)
 }
 
+// Use one pointer to pan or two to change scale.
 function move(event: PointerEvent) {
   const previous = pointers.get(event.pointerId)
   if (!previous) return
@@ -185,6 +198,7 @@ function move(event: PointerEvent) {
   if (other) {
     const before = Math.hypot(previous.x - other.x, previous.y - other.y)
     const after = Math.hypot(point.x - other.x, point.y - other.y)
+    // Find the midpoint of the two active pointers.
     const middle = (p: Point) => ({ x: (p.x + other.x) / 2, y: (p.y + other.y) / 2 })
     if (before > 2) magnify(after / before, middle(previous), middle(point))
   } else if (gesture || Math.hypot(point.x - start.x, point.y - start.y) > 5) {
@@ -196,12 +210,14 @@ function move(event: PointerEvent) {
   pointers.set(event.pointerId, point)
 }
 
+// Separate a tap from a gesture and emit a valid free-cell centre.
 function up(event: PointerEvent) {
   if (!pointers.delete(event.pointerId) || gesture || !props.picking || !props.grid) return
   const v = view()
   const p = position(event)
   const grid = props.grid
   const x = Math.floor((p.x - v.x) / v.scale)
+  // Canvas rows increase downward. Flip the row before converting the cell centre to metres.
   const y = Math.floor(grid.height - (p.y - v.y) / v.scale)
   if (x < 0 || x >= grid.width || y < 0 || y >= grid.height || grid.data[y * grid.width + x] !== 0) {
     emit('invalid')
@@ -214,6 +230,7 @@ function up(event: PointerEvent) {
   emit('pick', { x: grid.origin.x + c * dx - s * dy, y: grid.origin.y + s * dx + c * dy })
 }
 
+// Leave the expanded map view on Escape.
 function escape(event: KeyboardEvent) { if (event.key === 'Escape') expanded.value = false }
 onMounted(() => {
   observer = new ResizeObserver(([entry]) => { width = entry.contentRect.width; height = entry.contentRect.height; schedule() })

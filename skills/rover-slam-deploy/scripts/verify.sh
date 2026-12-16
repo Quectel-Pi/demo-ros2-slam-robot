@@ -1,11 +1,12 @@
 #!/usr/bin/env bash
-# 只读验证：确认板端正在运行指定镜像且处于可接受会话的待机状态。
+# Check the expected image and standby readiness without changing the running service.
 set -Eeuo pipefail
 
 here=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)
 # shellcheck source=lib.sh
 source "$here/lib.sh"
 
+# Show the supported verification options.
 usage() {
     cat <<'EOF'
 用法: verify.sh [选项]

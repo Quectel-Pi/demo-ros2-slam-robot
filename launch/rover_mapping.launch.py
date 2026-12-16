@@ -1,3 +1,4 @@
+# Extend the sensor launch with SLAM Toolbox to estimate the map as the rover moves.
 """C1, RF2O, MPU6050, EKF, camera, Web and SLAM Toolbox."""
 
 from pathlib import Path
@@ -10,6 +11,7 @@ from launch_ros.actions import Node
 from launch_ros.substitutions import FindPackageShare
 
 
+# Combine the sensor stack with online mapping and pass through the selected launch options.
 def generate_launch_description():
     project = Path(__file__).resolve().parent.parent
     laser_names = ("laser_x", "laser_y", "laser_z", "laser_yaw")

@@ -1,6 +1,7 @@
 #!/usr/bin/env bash
-# 在开发机执行：优先使用已有镜像归档；没有归档时检查源码、补全缺失、按需构建。
-# 退出码：0 成功；2 参数错误；3 源码与仓库不一致需客户确认；4 无镜像也无可构建源码；5 校验失败
+# Resolve the image archive on the development host before transfer to the board.
+# Prefer a local image, then a download, then a build from checked sources.
+# Exit codes: 0 success, 2 bad arguments, 3 source mismatch, 4 no usable input, 5 verification failed.
 set -Eeuo pipefail
 
 here=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)
@@ -10,23 +11,27 @@ manifest="$here/../assets/source-manifest.txt"
 
 BOARD=${ROVER_BOARD:-}
 
-# 分发地址集中在 sources.env，发布方填一次即可
+# Release locations are configured centrally in sources.env.
 if [[ -f $here/sources.env ]]; then
     # shellcheck disable=SC1091
     source "$here/sources.env"
     BOARD=${BOARD:-${ROVER_BOARD:-}}
 fi
 
+# Keep progress messages separate from machine-readable results.
 log() { printf '[%s] %s\n' "$(date +%H:%M:%S)" "$*" >&2; }
+# Report the failure and exit with its designated status.
 die() {
     log "中止：$1"
     exit "${2:-4}"
 }
 
+# Detect a distribution setting that still needs a real value.
 is_placeholder() {
     [[ -z $1 || $1 == *"<"* || $1 == *"TODO"* || $1 == *"EXAMPLE"* || $1 == *"example.com"* ]]
 }
 
+# Show the supported archive and source options.
 usage() {
     cat <<'EOF'
 用法: fetch.sh [选项]
@@ -73,6 +78,7 @@ done
 source_dir=${source_dir:-$default_source}
 dist="$source_dir/dist"
 
+# Print the resolved release details for the caller.
 print_result() {
     echo "IMAGE_TAR=$1"
     echo "PROJECT=$source_dir"
@@ -82,6 +88,7 @@ print_result() {
     fi
 }
 
+# Locate an existing image archive before attempting a download or build.
 find_archive() {
     local dirs=("$dist" "$source_dir")
     local found=""
@@ -96,6 +103,7 @@ find_archive() {
     return 1
 }
 
+# Check the archive against the expected release information.
 verify_archive() {
     local tar=$1
     [[ -f $tar ]] || die "归档不存在：$tar" 5
@@ -107,6 +115,7 @@ verify_archive() {
     log "归档结构可读"
 }
 
+# Check the local source tree before using it for a build.
 check_source() {
     local missing=()
     local entry path
@@ -167,7 +176,7 @@ if ((do_check)); then
     exit 0
 fi
 
-# 分支 1：有镜像归档 → 校验即完成，不构建
+# Verify a local archive and skip the build.
 if [[ -n $archive ]]; then
     verify_archive "$archive"
     echo
@@ -175,7 +184,7 @@ if [[ -n $archive ]]; then
     exit 0
 fi
 
-# 分支 2：没有镜像 → 下载地址优先
+# Try the configured download when no local archive is present.
 if [[ -n $image_url ]]; then
     is_placeholder "$image_url" && die "镜像地址仍是占位符，请填写 sources.env 或传真实地址" 2
     mkdir -p "$dist"
@@ -191,7 +200,7 @@ if [[ -n $image_url ]]; then
     exit 0
 fi
 
-# 分支 3：没有镜像，只能走源码
+# Fall back to building from source.
 if [[ ! -d $source_dir ]]; then
     if [[ -n $repo_url ]] && ! is_placeholder "$repo_url"; then
         command -v git >/dev/null || die "未安装 git" 4

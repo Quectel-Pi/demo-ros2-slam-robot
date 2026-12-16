@@ -1,8 +1,10 @@
+// Keep language preferences and translations together for the operator interface.
 import { readonly, ref, watch } from 'vue'
 
 type Language = 'en' | 'zh'
 const preferenceKey = 'rover-explorer-language'
 
+// Choose the initial interface language from the available preferences.
 function preferredLanguage(): Language {
   try {
     const stored = localStorage.getItem(preferenceKey)
@@ -16,6 +18,7 @@ function preferredLanguage(): Language {
 const currentLanguage = ref<Language>(preferredLanguage())
 export const language = readonly(currentLanguage)
 
+// Apply and remember the chosen interface language.
 export function setLanguage(value: Language) {
   currentLanguage.value = value
   try { localStorage.setItem(preferenceKey, value) } catch { /* Keep the in-memory selection. */ }
@@ -395,11 +398,13 @@ const chinese: Readonly<Record<string, string>> = {
 
 type Values = Record<string, string | number>
 
+// Look up a label and substitute its dynamic values.
 export function t(source: string, values?: Values): string {
   const text = currentLanguage.value === 'zh' && Object.hasOwn(chinese, source) ? chinese[source] : source
   return values ? text.replace(/\{(\w+)\}/g, (placeholder, key) => String(values[key] ?? placeholder)) : text
 }
 
+// Translate backend notices that can include variable details.
 export function noticeText(source: string): string {
   const saved = /^Saved ([A-Za-z0-9_-]{1,48})$/.exec(source)
   if (saved) return t('Saved {name}', { name: saved[1] })

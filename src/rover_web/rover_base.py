@@ -1,3 +1,4 @@
+# Keep the browser service available between short-lived ROS operation stacks.
 """One Web server, one motor bridge, and an on-demand ROS operation stack."""
 
 import argparse
@@ -36,6 +37,7 @@ PERMIT_PERIOD_S = 0.05
 LOG = logging.getLogger("uvicorn.error")
 
 
+# Stop a managed process and bound the wait for its exit.
 def stop_process(process: Popen, timeout: float) -> None:
     # ROS launch gets the first signal so its normal shutdown handlers can run.
     if process.poll() is None:
@@ -51,7 +53,9 @@ def stop_process(process: Popen, timeout: float) -> None:
     process.wait()
 
 
+# Keep in-flight Web requests associated with the runtime that accepted them.
 class RuntimeRoutes:
+    # Prepare request tracking and a retirement signal for this route set.
     def __init__(self, app):
         self.app = app
         self.retired = Event()
@@ -59,17 +63,20 @@ class RuntimeRoutes:
         self.users = 0
         self.pending_commands = 0
 
+    # Check ongoing work without blocking a busy runtime.
     def has_work(self) -> bool | None:
         with self.drained:
             if self.pending_commands:
                 return True
         return self.app.state.operation_active()
 
+    # Dispatch a request while accounting for runtime changes.
     async def serve(self, scope, receive, send):
         socket = scope["type"] == "websocket"
         close_for_retirement = False
         socket_closed = False
 
+        # Stop reading from a connection after its runtime retires.
         async def receive_current():
             nonlocal close_for_retirement, socket_closed
             message = await receive()
@@ -80,6 +87,7 @@ class RuntimeRoutes:
                 return {"type": "websocket.disconnect", "code": 1012}
             return message
 
+        # Guard outgoing responses against a switch to another runtime.
         async def send_current(message):
             nonlocal close_for_retirement, socket_closed
             if socket and self.retired.is_set():
@@ -101,11 +109,13 @@ class RuntimeRoutes:
             if close_for_retirement and not socket_closed:
                 await send({"type": "websocket.close", "code": 1012})
 
+    # Drain outstanding requests before destroying their resources.
     def wait_for_requests(self) -> None:
         with self.drained:
             self.drained.wait_for(lambda: self.users == 0)
 
 
+# Group the map choice, worker, permit and log directory for one operation.
 @dataclass
 class Operation:
     directory: Path
@@ -117,13 +127,16 @@ class Operation:
     idle_since: float | None = None
     permit_deadline: int | None = None
 
+    # Calculate the visible countdown until an idle operation closes.
     def idle_remaining(self, now: float) -> int | None:
         if self.idle_since is None:
             return None
         return max(0, math.ceil(self.idle_since + IDLE_TIMEOUT_S - now))
 
 
+# Keep standby services alive while starting and stopping per-session ROS work.
 class RoverBase:
+    # Attach shared resources and initialize the standby routing state.
     def __init__(self, *, standby, maps, run_dir, authority, ethernet_clear,
                  publish_permit, motor_alive, hardware, runtime=ros_runtime,
                  launch_stack=None, subnet=None, camera_preview=None):
@@ -149,7 +162,9 @@ class RoverBase:
         self.nonce = secrets.token_urlsafe(24)
         self.closing = False
 
+    # Select mapping or localization and start the corresponding ROS launch process.
     def _launch_stack(self, operation, log):
+        # A missing map file selects online SLAM. The supervisor already owns the Web server and motor bridge.
         mapping = operation.map_yaml is None
         command = [
             "ros2", "launch", str(PROJECT / "launch" / "rover_navigation.launch.py"),
@@ -164,6 +179,7 @@ class RoverBase:
             command.append(f"map_yaml:={operation.map_yaml}")
         return Popen(command, stdout=log, stderr=log, start_new_session=True)
 
+    # Retire active routes and withdraw motion permission before cleanup.
     def _stop(self, reason: str) -> None:
         if self.operation is not None and not self.operation.end.is_set():
             self.operation.reason = reason
@@ -177,8 +193,10 @@ class RoverBase:
             with self.permit_lock:
                 self.permit_lock.notify_all()
             with self.permit_publish_lock:
+                # Revoke motion immediately while the ROS processes finish shutting down.
                 self.publish_permit(0)
 
+    # Issue a deadline only after checking Ethernet, process and thread health.
     def _check_permit(self, operation: Operation, process: Popen, alive) -> None:
         due = time.monotonic()
         try:
@@ -213,6 +231,7 @@ class RoverBase:
                 operation.permit_deadline = 0
                 self.permit_lock.notify()
 
+    # Publish the latest deadline without extending it for time spent waiting.
     def _renew_permit(self, operation: Operation) -> None:
         previous = None
         while True:
@@ -243,6 +262,7 @@ class RoverBase:
                             (sent - now) / 1e9)
             previous = now
 
+    # Start ROS, expose ready routes, supervise activity and record the exit reason.
     def _serve_operation(self, operation: Operation) -> None:
         started = operation.started
         process = None
@@ -345,6 +365,7 @@ class RoverBase:
                     self.state = "failed" if failed else "standby"
                     self.operation = None
 
+    # End the operation and wait for its background worker.
     def close(self) -> None:
         self.begin_shutdown()
         with self.lock:
@@ -352,11 +373,13 @@ class RoverBase:
         if worker is not None:
             worker.join()
 
+    # Prevent new sessions while server shutdown proceeds.
     def begin_shutdown(self) -> None:
         with self.lock:
             self.closing = True
             self._stop("base_shutdown")
 
+    # Read session status or process a validated start or stop request.
     def session(self, parameters=None):
         if parameters is None:
             maps = self.maps.list()
@@ -394,6 +417,7 @@ class RoverBase:
             self.nonce = secrets.token_urlsafe(24)
             return JSONResponse({"state": self.state})
 
+    # Route incoming HTTP and WebSocket traffic to standby or active services.
     async def __call__(self, scope, receive, send):
         if scope["type"] == "lifespan":
             await self.standby.app(scope, receive, send)
@@ -422,6 +446,7 @@ class RoverBase:
             elif not size.isdigit() or len(size) > 4 or not 0 < int(size) <= limit:
                 response = JSONResponse({"detail": "Invalid request body"}, status_code=400)
             else:
+                # Measure request timing while forwarding incoming events.
                 async def timed_receive():
                     return await asyncio.wait_for(receive_original(), timeout=3.0)
 
@@ -461,6 +486,7 @@ class RoverBase:
             await routes.serve(scope, receive, send)
 
 
+# Start the shared Web server and supervise the motor bridge.
 def main() -> None:
     parser = argparse.ArgumentParser(description="Resident rover operator service")
     parser.add_argument("--motor-config", type=Path, required=True)
@@ -485,6 +511,7 @@ def main() -> None:
     configuration = DriveConfig.load(args.motor_config)
     carrier = None
 
+    # Check the wired connection interlock before allowing operation.
     def ethernet_clear():
         nonlocal carrier
         try:
@@ -528,7 +555,9 @@ def main() -> None:
                 subnet=args.subnet, camera_preview=camera_preview,
             )
 
+            # Coordinate server exit with operation shutdown.
             class BaseServer(uvicorn.Server):
+                # Begin operation shutdown as soon as the server receives an exit signal.
                 def handle_exit(self, sig, frame):
                     base.begin_shutdown()
                     super().handle_exit(sig, frame)
@@ -537,6 +566,7 @@ def main() -> None:
                 base, host=args.host, port=args.port, access_log=False, proxy_headers=False,
                 timeout_graceful_shutdown=5))
 
+            # Detect an unexpected motor process exit while the Web server runs.
             def watch_motor():
                 motor.wait()
                 if not intentional_exit.is_set():

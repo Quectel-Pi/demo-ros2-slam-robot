@@ -1,4 +1,5 @@
 #!/usr/bin/env bash
+# Install the packaged release on the board and recover if activation fails.
 set -Eeuo pipefail
 here=$(cd "$(dirname "$0")" && pwd)
 source "$here/lib.sh"
@@ -39,6 +40,7 @@ PYTHONPATH="$bundle/runtime" "$VENV/bin/python" -B -c 'import serial, rover_cont
 maps_before=$(maps_hash)
 venv_before=$(stat -c '%d:%i' "$VENV")
 
+# Recover the previous installation if a deployment step fails.
 recover() {
     local status=$?
     trap - EXIT HUP INT TERM

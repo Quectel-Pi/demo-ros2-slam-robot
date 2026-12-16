@@ -1,3 +1,4 @@
+# Coordinate background planning, goal execution and the return sequence.
 """Dispatch Frontier selections through the Nav2 action bridge."""
 
 from __future__ import annotations
@@ -28,7 +29,9 @@ STOP_DWELL_S = 0.5
 EXPLORATION_TRAVEL_RESERVE_S = 10.0
 
 
+# Connect frontier selection, Nav2 execution and exploration completion.
 class RosExplorationBridge:
+    # Set up the task state, planning workers and optional corridor checks.
     def __init__(self, adapter: RosStateAdapter, navigation, clock=time.monotonic,
                  *, corridor: CorridorBounds | None = None, release_policy=None,
                  stationary_since=None, map_directory: Path | None = None,
@@ -72,6 +75,7 @@ class RosExplorationBridge:
         self._path_budget_m = MAX_LINEAR * (
             min(self.session.goal_timeout_s, self.session.map_stall_timeout_s) - EXPLORATION_TRAVEL_RESERVE_S)
 
+    # Start an exploration run through the configured readiness checks.
     def start(self) -> dict:
         with self._lock:
             if self.precheck_only:
@@ -81,6 +85,7 @@ class RosExplorationBridge:
             self._start()
             return self._state()
 
+    # Handle operator approval and controls for a bounded corridor trial.
     def corridor_control(self, action: str, client_id: str, revision: int | None) -> dict:
         with self._lock:
             if self.precheck_only and action != "precheck":
@@ -108,6 +113,7 @@ class RosExplorationBridge:
                     self._start()
             return self._state()
 
+    # Initialize exploration from the current map and robot state.
     def _start(self) -> None:
         _, _, navigation = self.adapter.planning_state()
         if navigation["status"] in ACTIVE_NAVIGATION:
@@ -121,6 +127,7 @@ class RosExplorationBridge:
             self.session.stop()
         self.session.start(self.clock())
 
+    # Suspend exploration and handle a goal that may still be running.
     def pause(self, reason: str = "user_paused") -> dict:
         with self._lock:
             if self._return_active():
@@ -136,6 +143,7 @@ class RosExplorationBridge:
             self._selection_cancelled.set()
             return self._state()
 
+    # End exploration and cancel outstanding navigation as needed.
     def stop(self) -> dict:
         with self._lock:
             if self._return_active():
@@ -148,6 +156,7 @@ class RosExplorationBridge:
             self._selection_cancelled.set()
             return self._state()
 
+    # Advance selection, navigation or the return sequence from current observations.
     def tick(self) -> None:
         with self._lock:
             grid, point, navigation = self.adapter.planning_state(latest_map=self.session.planner.corridor is not None)
@@ -231,10 +240,12 @@ class RosExplorationBridge:
                     self._return_status, self._return_reason = "aborted", "no_exploration_goal_reached"
             self._apply(action)
 
+    # Launch candidate evaluation in the background and validate completed work.
     def _select_standard(self, grid, point) -> GoalSelection | None:
         if self._selection is not None:
             if not self._selection.done():
                 return None
+            # The rover and map may have changed during planning. Recheck the start and destination.
             selection, self._selection = self._selection, None
             if (not self._selection_cancelled.is_set()
                     and math.dist(point, self._selection_start) <= self.session.planner.min_goal_distance_m / 2):
@@ -257,6 +268,7 @@ class RosExplorationBridge:
         planner = copy(self.session.planner)
         planner.failed_goals = planner.failed_goals.copy()
 
+        # Ask Nav2 for route lengths until a ranked candidate fits the travel budget.
         def select_goal():
             candidates = self._frontier_worker.submit(
                 planner.ranked_navigation_goals, grid, point, self._path_budget_m).result()
@@ -272,9 +284,11 @@ class RosExplorationBridge:
         self._selection = self._selection_worker.submit(select_goal)
         return None
 
+    # Check whether completion is still handling the return or map save.
     def _return_active(self) -> bool:
         return self._return_status in ("returning", "settling", "saving", "cancelling")
 
+    # Prepare the return to the recorded starting position.
     def _begin_return(self) -> None:
         self._return_status = "returning"
         self._return_until = self.clock() + self.session.goal_timeout_s
@@ -292,6 +306,7 @@ class RosExplorationBridge:
         except (RuntimeError, ValueError):
             self._abort_return("return_goal_rejected")
 
+    # End the return sequence with a reason and clean up staged work.
     def _abort_return(self, reason: str) -> None:
         if self._return_status == "cancelling":
             return
@@ -304,6 +319,7 @@ class RosExplorationBridge:
         else:
             self._return_status = "aborted"
 
+    # Monitor the return goal, settling period and map save.
     def _tick_return(self, navigation: dict, point, fault: str | None, grid=None) -> None:
         now = self.clock()
         if fault or point is None:
@@ -366,10 +382,12 @@ class RosExplorationBridge:
                 self._return_status = "complete"
             self._discard_staged_map()
 
+    # Remove an unfinished map prepared during completion.
     def _discard_staged_map(self) -> None:
         shutil.rmtree(self._staging, ignore_errors=True)
         self._save = self._staging = None
 
+    # Stop outstanding selection work and release worker resources.
     def close(self) -> None:
         if self._selection_worker is not None:
             self._selection_cancelled.set()
@@ -380,14 +398,17 @@ class RosExplorationBridge:
             if self._staging is not None:
                 self._discard_staged_map()
 
+    # Provide exploration progress and the current reason to the browser.
     def snapshot(self) -> dict:
         with self._lock:
             return self._state()
 
+    # Treat a paused session or an unfinished return as an existing exploration task.
     def is_active(self) -> bool:
         with self._lock:
             return self._return_active() or self.session.state not in ("idle", "complete", "exhausted")
 
+    # Include unfinished background work when checking for a busy operation.
     def has_running_task(self) -> bool | None:
         if not self._lock.acquire(blocking=False):
             return None
@@ -397,6 +418,7 @@ class RosExplorationBridge:
         finally:
             self._lock.release()
 
+    # Build a status view from the current session and return phase.
     def _state(self) -> dict:
         target = self.session.active_goal
         state = {"status": self.session.state, "reason": self.session.reason,
@@ -411,6 +433,7 @@ class RosExplorationBridge:
             state["last_cancellation"] = dict(self._last_cancellation)
         return state
 
+    # Translate the session's next action into a goal or cancellation.
     def _apply(self, action, *, replacement: bool = False) -> None:
         if action.kind == "cancel_goal":
             self._cancel_navigation(action.reason)
@@ -437,6 +460,7 @@ class RosExplorationBridge:
               and self.session.state in ("paused", "idle")):
             self._record_cancellation(action.reason, source="exploration")
 
+    # Withdraw the active Nav2 request while tracking cancellation.
     def _cancel_navigation(self, reason: str | None) -> None:
         self._record_cancellation(reason, source="exploration")
         try:
@@ -444,6 +468,7 @@ class RosExplorationBridge:
         except RuntimeError:
             pass
 
+    # Keep the cancellation outcome for subsequent task updates.
     def _record_cancellation(self, reason: str | None, *, source: str) -> None:
         self._last_cancellation = {"reason": reason, "goal_id": self._navigation_goal_id}
         message = f"Exploration cancellation: source={source} goal={self._navigation_goal_id} reason={reason}"

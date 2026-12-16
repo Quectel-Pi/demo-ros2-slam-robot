@@ -1,3 +1,4 @@
+# Keep supervised phone scenarios separate from the normal operator session.
 """Mapping, Nav2, forward guard, and the phone test page in one entry."""
 
 from pathlib import Path
@@ -8,6 +9,7 @@ from launch.launch_description_sources import PythonLaunchDescriptionSource
 from launch.substitutions import LaunchConfiguration
 
 
+# Assemble the phone test stack with navigation, obstacle checks and the test interface.
 def generate_launch_description():
     project = Path(__file__).resolve().parent.parent
     return LaunchDescription([

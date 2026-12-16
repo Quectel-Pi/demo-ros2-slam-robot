@@ -1,3 +1,4 @@
+// Build assets for the operator route and proxy development API and WebSocket traffic.
 import { defineConfig } from 'vite'
 import vue from '@vitejs/plugin-vue'
 

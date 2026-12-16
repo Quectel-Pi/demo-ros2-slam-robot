@@ -1,3 +1,4 @@
+# Convert map geometry into reachable exploration goals for the session to evaluate.
 """Select reachable free cells bordering unknown space in a 2D grid."""
 
 from __future__ import annotations
@@ -14,6 +15,7 @@ NEIGHBORS_4 = ((1, 0), (-1, 0), (0, 1), (0, -1))
 NEIGHBORS_8 = NEIGHBORS_4 + ((1, 1), (1, -1), (-1, 1), (-1, -1))
 
 
+# Store a row-major grid with the origin and scale needed to convert between cells and metres.
 @dataclass(frozen=True)
 class OccupancyGrid:
     width: int
@@ -24,6 +26,7 @@ class OccupancyGrid:
     data: tuple[int, ...]
     origin_yaw: float = 0.0
 
+    # Reject inconsistent grid dimensions or geometry before indexing the data.
     def __post_init__(self) -> None:
         if self.width <= 0 or self.height <= 0 or len(self.data) != self.width * self.height:
             raise ValueError("Grid dimensions and data length must agree")
@@ -33,18 +36,22 @@ class OccupancyGrid:
         if min(self.data) < -1 or max(self.data) > 100:
             raise ValueError("Occupancy values must be -1 or 0..100")
 
+    # Check bounds before looking up a cell, including negative coordinates.
     def contains(self, cell: Cell) -> bool:
         return 0 <= cell[0] < self.width and 0 <= cell[1] < self.height
 
+    # Read one occupancy value from the flattened grid.
     def value(self, cell: Cell) -> int:
         return self.data[cell[1] * self.width + cell[0]]
 
+    # Yield only adjacent cells that stay inside the grid.
     def neighbors(self, cell: Cell, offsets: tuple[Cell, ...]) -> Iterator[Cell]:
         for dx, dy in offsets:
             other = (cell[0] + dx, cell[1] + dy)
             if self.contains(other):
                 yield other
 
+    # Undo the map origin and rotation to locate a world point in the grid.
     def to_cell(self, point: Point) -> Cell:
         dx, dy = point[0] - self.origin_x, point[1] - self.origin_y
         cosine, sine = math.cos(self.origin_yaw), math.sin(self.origin_yaw)
@@ -53,6 +60,7 @@ class OccupancyGrid:
         return (math.floor(local_x / self.resolution),
                 math.floor(local_y / self.resolution))
 
+    # Convert the centre of a cell back to map coordinates in metres.
     def to_world(self, cell: Cell) -> Point:
         x, y = (cell[0] + 0.5) * self.resolution, (cell[1] + 0.5) * self.resolution
         cosine, sine = math.cos(self.origin_yaw), math.sin(self.origin_yaw)
@@ -60,6 +68,7 @@ class OccupancyGrid:
                 self.origin_y + sine * x + cosine * y)
 
 
+# Describe the allowed strip of floor relative to the corridor start and direction.
 @dataclass(frozen=True)
 class CorridorBounds:
     """Straight corridor in map coordinates, inset by a conservative footprint clearance."""
@@ -69,6 +78,7 @@ class CorridorBounds:
     width_m: float
     clearance_m: float
 
+    # Validate the geometry before using it to constrain a route.
     def __post_init__(self) -> None:
         length = math.dist(self.start, self.end)
         if (not all(math.isfinite(value) for value in (*self.start, *self.end, length,
@@ -77,11 +87,13 @@ class CorridorBounds:
                 or min(length, self.width_m) <= 2 * self.clearance_m):
             raise ValueError("Corridor must have finite dimensions and room for its clearance")
 
+    # Decode the corridor dimensions supplied by the caller.
     @classmethod
     def from_argument(cls, argument: str) -> CorridorBounds:
         start_x, start_y, end_x, end_y, width, clearance = map(float, argument.split())
         return cls((start_x, start_y), (end_x, end_y), width, clearance)
 
+    # Project a map point onto the corridor axes for longitudinal and lateral checks.
     def coordinates(self, point: Point) -> tuple[float, float, float]:
         axis_x, axis_y = self.end[0] - self.start[0], self.end[1] - self.start[1]
         length = math.hypot(axis_x, axis_y)
@@ -90,6 +102,7 @@ class CorridorBounds:
         across = (axis_x * offset_y - axis_y * offset_x) / length
         return along, across, length
 
+    # Check whether the rover centre leaves enough room for the requested travel.
     def contains_center(self, point: Point, *, travel_m: float = 0.0,
                         tolerance_m: float = 0.0) -> bool:
         along, across, length = self.coordinates(point)
@@ -97,6 +110,7 @@ class CorridorBounds:
         return (clearance <= along <= length - clearance
                 and abs(across) <= self.width_m / 2 - clearance)
 
+    # Require the supplied route to stay within the corridor limits.
     def contains_path(self, points: Iterable[Point] | None, *,
                       tolerance_m: float = 0.0) -> bool:
         """Check a polyline's center points; the inset rectangle is convex."""
@@ -108,6 +122,7 @@ class CorridorBounds:
                 and all(self.contains_center(point, tolerance_m=tolerance_m) for point in path))
 
 
+# Pair a candidate position with a status explaining why selection succeeded or stopped.
 @dataclass(frozen=True)
 class GoalSelection:
     status: str
@@ -118,11 +133,13 @@ class GoalSelection:
     opening: Point | None = None
 
 
+# Find reachable viewpoints along the boundary between free and unexplored space.
 class FrontierPlanner:
     """Choose one goal; a ROS/Nav2 adapter owns task dispatch and cancellation."""
 
     _END_APPROACH_RESERVE_M = 0.15
 
+    # Set occupancy, distance and clearance limits and start with no rejected targets.
     def __init__(self, *, free_threshold: int = 20, min_frontier_cells: int = 2,
                  min_goal_distance_m: float = 0.3, failure_radius_m: float = 0.5,
                  corridor: CorridorBounds | None = None,
@@ -139,12 +156,15 @@ class FrontierPlanner:
         self.require_closed_end = require_closed_end
         self.failed_goals: list[Point] = []
 
+    # Remember a failed destination so nearby candidates can be skipped.
     def report_failure(self, position: Point) -> None:
         self.failed_goals.append(position)
 
+    # Allow previously rejected areas to be considered again.
     def clear_failures(self) -> None:
         self.failed_goals.clear()
 
+    # Return the first selection from the candidate search.
     def select(self, grid: OccupancyGrid | None, robot: Point | None, *,
                observe_corridor_end: bool = False, observed_openings: tuple[Point, ...] = (),
                opening_only: bool = False, previous_goal: Point | None = None,
@@ -158,11 +178,13 @@ class FrontierPlanner:
         return next(choice for choice in candidates if accept_goal is None
                     or choice.status not in ("ready", "frontier_approach") or accept_goal(choice.position))
 
+    # Expose ordered alternatives so Nav2 can check actual route lengths.
     def ranked_navigation_goals(self, grid: OccupancyGrid, robot: Point,
                                 max_path_distance_m: float) -> list[GoalSelection]:
         return list(self._candidates(grid, robot, max_path_distance_m=max_path_distance_m,
                                      require_free_goal=True))
 
+    # Flood reachable free cells, group their frontiers and rank usable approaches.
     def _candidates(self, grid: OccupancyGrid | None, robot: Point | None, *,
                     observe_corridor_end: bool = False, observed_openings: tuple[Point, ...] = (),
                     opening_only: bool = False, previous_goal: Point | None = None,
@@ -194,6 +216,7 @@ class FrontierPlanner:
             clearance_cells = tuple(
                 (dx, dy) for dx in range(-extent, extent + 1) for dy in range(-extent, extent + 1)
                 if math.hypot(max(0, abs(dx) - 0.5), max(0, abs(dy) - 0.5)) <= radius)
+        # Expand through connected free cells so nearby points behind walls need a real route.
         distances: dict[Cell, int] = {start: 0}
         parents: dict[Cell, Cell] = {}
         checked = {start}
@@ -223,12 +246,14 @@ class FrontierPlanner:
                 yield self._opening_goal(grid, distances, observed_openings, previous_goal, opening_visible)
             return
 
+        # A frontier goal stays on the reachable side of the boundary. Unknown cells have value -1.
         frontier = {
             cell for cell in distances
             if any(grid.value(other) == -1 and self._within_corridor(grid, other)
                    for other in grid.neighbors(cell, NEIGHBORS_4))
         }
         candidates: list[tuple[float, int, Cell, int]] = []
+        # Join diagonal neighbours into one boundary even though the reachability search uses four directions.
         remaining = set(frontier)
         while remaining:
             seed = min(remaining)
@@ -299,6 +324,7 @@ class FrontierPlanner:
         frontier_in_range = any(self._goal_before_corridor_end(grid, cell) for cell in frontier)
         yield GoalSelection("no_eligible_goal" if frontier_in_range else "no_reachable_frontier")
 
+    # Check whether the far end still needs observation before declaring completion.
     def _end_unconfirmed(self, grid: OccupancyGrid, distances: dict[Cell, int]) -> bool:
         corridor = self.corridor
         length = math.dist(corridor.start, corridor.end)
@@ -320,6 +346,7 @@ class FrontierPlanner:
                 return True
         return False
 
+    # Choose a viewpoint from which a possible opening can be checked.
     def _opening_goal(self, grid, distances, observed, previous_goal=None, visible=None) -> GoalSelection:
         # A turn or junction has two perpendicular arms wide enough for the rover's centerline.
         probe_m = max(0.65, 2 * self.corridor.clearance_m + 0.25)
@@ -358,6 +385,7 @@ class FrontierPlanner:
             checked.add(goal)
         return GoalSelection("no_safe_opening")
 
+    # Choose a reachable approach to the far end of the corridor.
     def _corridor_end_goal(self, grid: OccupancyGrid, robot: Point,
                            distances: dict[Cell, int], corridor: CorridorBounds) -> Cell | None:
         robot_along, _, length = corridor.coordinates(robot)
@@ -387,12 +415,15 @@ class FrontierPlanner:
                 return cell
         return None
 
+    # Exclude unknown cells as well as cells above the occupancy limit.
     def _is_free(self, grid: OccupancyGrid, cell: Cell) -> bool:
         return 0 <= grid.value(cell) <= self.free_threshold and self._within_corridor(grid, cell)
 
+    # Apply lateral and longitudinal bounds when corridor mode is enabled.
     def _within_corridor(self, grid: OccupancyGrid, cell: Cell) -> bool:
         return self.corridor is None or self.corridor.contains_center(grid.to_world(cell))
 
+    # Filter destinations that would take the rover beyond the allowed end.
     def _goal_before_corridor_end(self, grid: OccupancyGrid, cell: Cell) -> bool:
         if self.corridor is None:
             return True
@@ -400,6 +431,7 @@ class FrontierPlanner:
         # Leave room for the local controller's projected trajectory near the end.
         return along <= length - self.corridor.clearance_m - self._END_APPROACH_RESERVE_M
 
+    # Check the exclusion zone around previously failed destinations.
     def _failed_near(self, point: Point) -> bool:
         return any(math.dist(point, failed) <= self.failure_radius_m
                    for failed in self.failed_goals)

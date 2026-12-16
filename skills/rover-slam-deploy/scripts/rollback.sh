@@ -1,4 +1,5 @@
 #!/usr/bin/env bash
+# Restore the saved release using the board deployment helpers.
 set -euo pipefail
 here=$(cd "$(dirname "$0")" && pwd)
 source "$here/lib.sh"

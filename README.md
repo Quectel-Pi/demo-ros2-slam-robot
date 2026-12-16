@@ -147,6 +147,8 @@ Docker Buildx, ARM64 build support, Python 3 with pip and network access are req
 bash skills/rover-slam-deploy/scripts/fetch.sh --build
 ```
 
+The build uses field image `24cfe56acd65` as the dependency baseline. Keep [docker/locks/](docker/locks/) and [package-lock.json](frontend/package-lock.json) with the source. The [Dockerfile](Dockerfile) pins base image digests and the lidar driver and RF2O commits. The locks cover ARM64 system packages, build-stage overrides, Python wheels and frontend dependencies. The build stops if a required artifact is unavailable or fails verification. Matching versions do not guarantee identical image archive hashes.
+
 The build writes the image, the minimal runtime package and their checksums to `dist/`.
 
 ### AI-assisted deployment

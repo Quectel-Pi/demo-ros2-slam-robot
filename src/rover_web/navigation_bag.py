@@ -1,3 +1,4 @@
+# Preserve ROS data from before a failure and continue collecting briefly afterward.
 """Keep a short, bounded ROS message history and save it on navigation failure."""
 
 from collections import deque
@@ -15,7 +16,9 @@ MAX_PENDING = 4
 LOG = logging.getLogger("uvicorn.error")
 
 
+# Save a bounded time window of ROS messages around a navigation failure.
 class NavigationBagRecorder:
+    # Subscribe to diagnostic topics and prepare a rolling buffer and writer.
     def __init__(self, node, directory) -> None:
         from geometry_msgs.msg import PoseWithCovarianceStamped, Twist, TwistStamped
         from nav_msgs.msg import OccupancyGrid, Odometry, Path
@@ -71,6 +74,7 @@ class NavigationBagRecorder:
         self.thread = Thread(target=self._run, name="rover-navigation-bag", daemon=True)
         self.thread.start()
 
+    # Add a sample to recent history and any open failure windows.
     def offer(self, topic, data) -> None:
         with self.condition:
             now = time.monotonic_ns()
@@ -98,6 +102,7 @@ class NavigationBagRecorder:
                     else:
                         event["truncated"] = True
 
+    # Copy the available pre-failure history and schedule the remaining window.
     def trigger(self, failure) -> None:
         with self.condition:
             if self.closed or len(self.pending) >= MAX_PENDING:
@@ -112,6 +117,7 @@ class NavigationBagRecorder:
                                  "truncated": max(self.started_ns, self.last_eviction_ns) > now - PRE_NS})
             self.condition.notify()
 
+    # Stop collection and allow the writer to finish pending events.
     def close(self) -> None:
         with self.condition:
             self.closed = True
@@ -121,6 +127,7 @@ class NavigationBagRecorder:
         if self.thread.is_alive():
             LOG.warning("Navigation bag writer was still draining at session close")
 
+    # Wait for recording deadlines and handle incomplete windows on shutdown.
     def _run(self) -> None:
         while True:
             with self.condition:
@@ -145,6 +152,7 @@ class NavigationBagRecorder:
             else:
                 failure["recording"] = "partial" if partial else "saved"
 
+    # Write map context, timed samples and the failure summary to a dedicated directory.
     def _write(self, event, partial) -> None:
         from rosbag2_py import ConverterOptions, SequentialWriter, StorageOptions
 

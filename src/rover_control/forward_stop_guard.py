@@ -1,3 +1,4 @@
+# Check the path ahead before forwarding the navigation controller's velocity.
 """Hold, resume, or attempt a detour when a person enters the forward zone."""
 
 from __future__ import annotations
@@ -32,6 +33,7 @@ DEFAULTS = {
 }
 
 
+# Reject inconsistent range, timing and obstacle settings.
 def validate_config(config: dict) -> None:
     for name in ("forward_half_angle_deg", "max_distance_m", "hold_timeout_s",
                  "detour_attempt_s", "detour_progress_m", "command_timeout_s"):
@@ -53,21 +55,25 @@ def validate_config(config: dict) -> None:
             raise ValueError(f"{name} must be a nonempty string")
 
 
+# Yield scan returns inside the forward sector and distance limit.
 def forward_obstacle_points(points, half_angle_rad: float, max_distance_m: float):
     return ((x, y) for x, y in points if x > 0 and math.hypot(x, y) <= max_distance_m
             and abs(math.atan2(y, x)) <= half_angle_rad)
 
 
+# Count the returns that qualify as forward obstacles.
 def forward_obstacle_count(points, half_angle_rad: float, max_distance_m: float) -> int:
     return sum(1 for _ in forward_obstacle_points(points, half_angle_rad, max_distance_m))
 
 
+# Find the closest qualifying return when one exists.
 def nearest_forward_distance(points, half_angle_rad: float,
                              max_distance_m: float) -> float | None:
     return min((math.hypot(x, y) for x, y in forward_obstacle_points(
         points, half_angle_rad, max_distance_m)), default=None)
 
 
+# Sample the proposed detour and check rover clearance against nearby returns.
 def detour_clear(path, scan_points, command, lookahead_m: float, radius_m: float,
                  *, require_full_lookahead: bool = True) -> bool:
     path = iter(path)
@@ -112,6 +118,7 @@ def detour_clear(path, scan_points, command, lookahead_m: float, radius_m: float
     return all(math.dist(point, center) > clearance for center in samples for point in nearby)
 
 
+# Count observations unexplained by obstacles in the stored grid.
 def count_unmapped_obstacles(grid: OccupancyGrid, points) -> int:
     unmatched = 0
     for point in points:
@@ -127,6 +134,7 @@ def count_unmapped_obstacles(grid: OccupancyGrid, points) -> int:
     return unmatched
 
 
+# Build a reusable planar point conversion from a ROS transform.
 def planar_transform(transform):
     translation = transform.translation
     q = transform.rotation
@@ -136,9 +144,11 @@ def planar_transform(transform):
                          translation.y + sine * x + cosine * y)
 
 
+# Manage transitions between normal travel, waiting and detouring.
 class ForwardHoldPolicy:
     """Pure HOLD/RESUME/DETOUR state machine without ROS dependencies."""
 
+    # Store clearance timing and detour progress requirements.
     def __init__(self, *, clear_hold_s: float, hold_timeout_s: float,
                  detour_enabled: bool, detour_attempt_s: float,
                  detour_progress_m: float, detour_requires_nav_commands: bool = True) -> None:
@@ -157,11 +167,13 @@ class ForwardHoldPolicy:
         self._detour_started_at = None
         self._detour_anchor = None
 
+    # Measure how long this obstacle hold has lasted.
     def hold_elapsed_s(self, now_s: float) -> float:
         if self.state != "HOLD" or self._hold_started_at is None:
             return 0.0
         return max(0.0, now_s - self._hold_started_at)
 
+    # Advance the policy from obstacle evidence, route clearance and measured travel.
     def tick(self, now_s: float, obstacle_present: bool, pose=None,
              nav_active: bool = False, route_clear: bool = True) -> str:
         self.last_event = ""
@@ -195,16 +207,19 @@ class ForwardHoldPolicy:
                     self._enter_hold(now_s, "detour_failed")
         return self.state
 
+    # Require a sustained clear interval before resuming.
     def _cleared(self, now_s: float) -> bool:
         return (self._clear_since is not None
                 and now_s - self._clear_since >= self.clear_hold_s)
 
+    # Measure displacement from the start of the detour.
     def _progress(self, pose) -> float | None:
         if pose is None or self._detour_anchor is None:
             return None
         return math.hypot(pose[0] - self._detour_anchor[0],
                           pose[1] - self._detour_anchor[1])
 
+    # Begin waiting and remember the event that blocked travel.
     def _enter_hold(self, now_s: float, event: str) -> None:
         self.state = "HOLD"
         self.last_event = event
@@ -212,6 +227,7 @@ class ForwardHoldPolicy:
         self._detour_started_at = None
         self._detour_anchor = None
 
+    # Return to normal travel and clear obsolete detour state.
     def _enter_clear(self, event: str) -> None:
         self.state = "CLEAR"
         self.last_event = event
@@ -222,6 +238,7 @@ class ForwardHoldPolicy:
         self.detour_blocked = False
         self.detour_attempts = 0
 
+    # Record the current position as the reference for detour progress.
     def _enter_detour(self, now_s: float, pose) -> None:
         self.state = "DETOUR"
         self.last_event = "detour_started"
@@ -230,6 +247,7 @@ class ForwardHoldPolicy:
         self._detour_anchor = pose
 
 
+# Construct the ROS adapter with the requested freshness and timestamp options.
 def create_node(config, *, require_fresh_scan=False, detour_radius=None, stamped_output=False):
     import rclpy
     from geometry_msgs.msg import Twist, TwistStamped
@@ -241,7 +259,9 @@ def create_node(config, *, require_fresh_scan=False, detour_radius=None, stamped
     from std_msgs.msg import String
     from tf2_ros import Buffer, TransformException, TransformListener
 
+    # Connect the hold policy to scan, map, route and velocity messages.
     class ForwardStopGuard(Node):
+        # Initialize input caches, publishers and the periodic guard check.
         def __init__(self) -> None:
             super().__init__("forward_stop_guard")
             self.config = config
@@ -293,6 +313,7 @@ def create_node(config, *, require_fresh_scan=False, detour_radius=None, stamped
                 f"hold {config['hold_timeout_s']} s, detour "
                 f"{'enabled' if config['detour_enabled'] else 'disabled'}")
 
+        # Measure nearby obstructions from the latest laser sweep.
         def on_scan(self, message: LaserScan) -> None:
             if not message.ranges:
                 return
@@ -318,6 +339,7 @@ def create_node(config, *, require_fresh_scan=False, detour_radius=None, stamped
             self.scan_stamp = Time.from_msg(message.header.stamp)
             self.scan_at = self.get_clock().now().nanoseconds / 1e9
 
+        # Cache the current occupancy grid for route checks.
         def on_map(self, message: OccupancyGridMsg) -> None:
             if message.header.frame_id != "map":
                 return
@@ -330,22 +352,27 @@ def create_node(config, *, require_fresh_scan=False, detour_radius=None, stamped
             except ValueError:
                 self.grid = None
 
+        # Remember the incoming velocity and when it arrived.
         def on_command(self, message: Twist) -> None:
             self.command = (message.linear.x, message.linear.y, message.angular.z)
             self.command_at = self.get_clock().now().nanoseconds / 1e9
 
+        # Track whether Nav2 is still issuing commands.
         def on_nav_command(self, _message: Twist) -> None:
             self.nav_command_at = self.get_clock().now().nanoseconds / 1e9
 
+        # Cache the planned path used to evaluate a possible detour.
         def on_plan(self, message: NavPath) -> None:
             self.plan = message
             self.plan_at = self.get_clock().now().nanoseconds / 1e9
 
+        # Update the motion estimate used to measure detour progress.
         def on_odom(self, message: Odometry) -> None:
             position = message.pose.pose.position
             if math.isfinite(position.x) and math.isfinite(position.y):
                 self.pose = (position.x, position.y)
 
+        # Evaluate the policy and publish a guarded velocity on each control cycle.
         def on_timer(self) -> None:
             stamp = self.get_clock().now()
             now = stamp.nanoseconds / 1e9
@@ -369,6 +396,7 @@ def create_node(config, *, require_fresh_scan=False, detour_radius=None, stamped
                 route_clear = scan_ready and nav_active and self.route_block(now) is None
             state = self.policy.tick(now, self.hold_reason is not None, self.pose,
                                      nav_active=nav_active, route_clear=route_clear)
+            # Start at zero and forward motion only with a usable scan, a clear hold state and a recent command.
             output = Twist()
             if ((scan_ready or not require_fresh_scan) and state != "HOLD" and self.command is not None
                     and now - self.command_at <= self.config["command_timeout_s"]):
@@ -387,6 +415,7 @@ def create_node(config, *, require_fresh_scan=False, detour_radius=None, stamped
                 self.log_transition(self.last_state, state)
                 self.last_state = state
 
+        # Look for mapped obstacles ahead of the rover.
         def forward_map_block(self, now: float) -> str | None:
             if self.grid is None:
                 return "map_unavailable"
@@ -405,6 +434,7 @@ def create_node(config, *, require_fresh_scan=False, detour_radius=None, stamped
                 return "unmatched_scan_points"
             return None
 
+        # Explain why the path ahead cannot be cleared for travel.
         def route_block(self, now: float, *, require_full_lookahead: bool = True) -> str | None:
             if (self.plan is None or not 0 <= now - self.plan_at <= 1.5
                     or not self.plan.header.frame_id):
@@ -430,6 +460,7 @@ def create_node(config, *, require_fresh_scan=False, detour_radius=None, stamped
                 return "route_clearance_unconfirmed"
             return None
 
+        # Report changes between waiting, detouring and normal motion.
         def log_transition(self, previous: str, state: str) -> None:
             nearest = ("unavailable" if self.nearest_forward_m is None
                        else f"{self.nearest_forward_m:.2f} m")
@@ -451,6 +482,7 @@ def create_node(config, *, require_fresh_scan=False, detour_radius=None, stamped
                     "Detour made no progress; holding until the forward zone clears"
                     if self.policy.detour_blocked else "Detour clearance lost; stopped")
 
+        # Publish the guard state and supporting evidence for the operator page.
         def publish_status(self, now: float, state: str, nav_active: bool, *, stamp_ns: int) -> None:
             status = {
                 "state": state,
@@ -472,6 +504,7 @@ def create_node(config, *, require_fresh_scan=False, detour_radius=None, stamped
     return ForwardStopGuard()
 
 
+# Load guard settings and run the ROS node.
 def main() -> None:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--config", required=True, help="Path to forward_stop_guard.json")

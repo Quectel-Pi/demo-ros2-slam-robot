@@ -9,6 +9,11 @@ imu_config.json
 rf2o_config.json
 forward_stop_guard.json
 skills/rover-slam-deploy/scripts/package-runtime.sh
+docker/locks/install.py
+docker/locks/deb.lock
+docker/locks/runtime.lock
+docker/locks/builder.lock
+docker/locks/python.lock
 docker/entrypoint.sh
 docker/run_m2_base.sh
 docker/rover-operator-base.service

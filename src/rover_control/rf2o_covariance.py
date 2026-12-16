@@ -1,3 +1,4 @@
+# Supply measurement uncertainty for the filter that combines laser odometry with IMU data.
 """Fill RF2O odometry covariance before robot_localization fusion.
 
 RF2O publishes twist in the laser frame while declaring base_link as the child
@@ -17,6 +18,7 @@ from pathlib import Path
 UNUSED_VARIANCE = 1e6
 
 
+# Validate uncertainty settings before forwarding odometry.
 def validate_config(config: dict) -> None:
     input_topic = config.get("input_topic")
     output_topic = config.get("output_topic")
@@ -39,6 +41,7 @@ def validate_config(config: dict) -> None:
         raise ValueError("laser_yaw_rad must be a finite angle in radians")
 
 
+# Fill the odometry uncertainty fields used by the state estimator.
 def apply_covariance(message, config: dict):
     result = copy.deepcopy(message)
     for covariance in (result.pose.covariance, result.twist.covariance):
@@ -61,6 +64,7 @@ def apply_covariance(message, config: dict):
     return result
 
 
+# Load covariance settings and spin the relay.
 def main() -> None:
     parser = argparse.ArgumentParser(description="Add calibrated covariance to RF2O odometry")
     parser.add_argument("--config", required=True, help="Path to rf2o_config.json")
@@ -72,7 +76,9 @@ def main() -> None:
     from nav_msgs.msg import Odometry
     from rclpy.node import Node
 
+    # Bridge raw RF2O output to the odometry topic consumed by the filter.
     class Rf2oCovarianceNode(Node):
+        # Connect the input and output topics with the selected uncertainty model.
         def __init__(self) -> None:
             super().__init__("rf2o_covariance_adapter")
             self.publisher = self.create_publisher(Odometry, str(config["output_topic"]), 10)
@@ -84,6 +90,7 @@ def main() -> None:
                 f"vx {config['linear_velocity_variance_m2_s2']} (m/s)^2, "
                 f"laser yaw {config['laser_yaw_rad']} rad")
 
+        # Apply configured covariance to each estimate before publishing it.
         def forward(self, message: Odometry) -> None:
             self.publisher.publish(apply_covariance(message, config))
 

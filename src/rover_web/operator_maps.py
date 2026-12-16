@@ -1,3 +1,4 @@
+# Store navigation files, browser previews and optional SLAM checkpoints together.
 """Keep named Nav2 maps and browser previews in the operator's map library."""
 
 from datetime import datetime, timezone
@@ -14,10 +15,13 @@ GRAPH_FILES = ("map.posegraph", "map.data")
 MAP_FILES = {"map.yaml", "map.pgm", "map.json", *GRAPH_FILES}
 
 
+# Manage named maps and the files needed for preview and SLAM restoration.
 class OperatorMaps:
+    # Set the root directory for this map library.
     def __init__(self, directory: Path) -> None:
         self.directory = directory.expanduser().resolve()
 
+    # Resolve a validated map name within the library.
     def path(self, name: str) -> Path:
         if not MAP_NAME.fullmatch(name):
             raise ValueError("Use 1–48 letters, digits, hyphens or underscores")
@@ -26,6 +30,7 @@ class OperatorMaps:
             raise ValueError("Saved maps must be stored in the map library")
         return target
 
+    # Find usable map folders containing both image and metadata.
     def list(self) -> list[str]:
         return sorted((item.parent.name for item in self.directory.glob("*/map.yaml")
                        if MAP_NAME.fullmatch(item.parent.name) and not item.parent.is_symlink()
@@ -33,15 +38,18 @@ class OperatorMaps:
                        and (item.parent / "map.pgm").is_file()
                        and not (item.parent / "map.pgm").is_symlink()), key=str.casefold)
 
+    # Check for a regular preview file before loading it.
     def has_preview(self, name: str) -> bool:
         preview = self.path(name) / "map.json"
         return preview.is_file() and not preview.is_symlink()
 
+    # Read the browser grid representation from disk.
     def preview(self, name: str) -> dict:
         if not self.has_preview(name):
             raise FileNotFoundError(name)
         return json.loads((self.path(name) / "map.json").read_text())
 
+    # Choose the most recent usable preview and return its name and grid.
     def latest_preview(self) -> dict:
         previews = []
         for name in self.list():
@@ -58,12 +66,14 @@ class OperatorMaps:
                 continue
         return {"name": None, "grid": None}
 
+    # Check for the preview and both SLAM graph files required for restoration.
     def can_resume(self, name: str) -> bool:
         folder = self.path(name)
         return self.has_preview(name) and all(
             item.is_file() and not item.is_symlink() and item.stat().st_size
             for item in (folder / filename for filename in GRAPH_FILES))
 
+    # Return the graph path prefix and reference occupancy grid together.
     def checkpoint(self, name: str) -> tuple[Path, OccupancyGrid]:
         folder = self.path(name)
         if not self.can_resume(name):
@@ -74,6 +84,7 @@ class OperatorMaps:
                              origin["x"], origin["y"], tuple(preview["data"]), origin["yaw"])
         return folder / "map", grid
 
+    # Validate the folder contents before removing a named map.
     def delete(self, name: str) -> None:
         target = self.path(name)
         if not target.is_dir():
@@ -85,6 +96,7 @@ class OperatorMaps:
         with TemporaryDirectory(prefix=".deleting-map-", dir=self.directory) as directory:
             target.rename(Path(directory) / "map")
 
+    # Choose a destination and save the requested map under its final name.
     def save(self, grid: OccupancyGrid, name: str | None, *, save_graph=None) -> str:
         name = name or datetime.now(timezone.utc).strftime("map-%Y%m%d-%H%M%S-%f")
         target = self.path(name)
@@ -98,6 +110,7 @@ class OperatorMaps:
             stage.rename(target)
         return name
 
+    # Encode the occupancy grid for Nav2 and the browser and optionally save the graph.
     @staticmethod
     def write_map(directory: Path, grid: OccupancyGrid, *, save_graph=None) -> None:
         if save_graph is not None:

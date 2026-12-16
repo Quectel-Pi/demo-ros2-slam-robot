@@ -1,3 +1,4 @@
+# Keep asynchronous Nav2 responses associated with the Web goal that initiated them.
 """Translate navigation requests and Nav2 action receipts into robot state."""
 
 from __future__ import annotations
@@ -16,7 +17,9 @@ GOAL_ACCEPTANCE_TIMEOUT_S = 5.0
 PATH_PLANNING_TIMEOUT_S = 3.0
 
 
+# Translate between browser goal identifiers and asynchronous Nav2 actions.
 class RosNavigationBridge:
+    # Create action clients and track pending goal handles and timers.
     def __init__(self, node, adapter: RosStateAdapter,
                  *, acceptance_timeout_s: float = GOAL_ACCEPTANCE_TIMEOUT_S,
                  plan_paths: bool = False) -> None:
@@ -30,9 +33,11 @@ class RosNavigationBridge:
         self._goal_id = None
         self._accept_timer: Timer | None = None
 
+    # Check whether the navigation action server can accept requests.
     def server_ready(self) -> bool:
         return self.client.server_is_ready()
 
+    # Release action resources and pending timers.
     def close(self) -> None:
         with self._lock:
             timer = self._accept_timer
@@ -43,6 +48,7 @@ class RosNavigationBridge:
         if self.path_client is not None:
             self.path_client.destroy()
 
+    # Ask the planner for the path length to an exploration candidate.
     def path_length(self, start, target, cancelled: Event) -> float | None:
         if cancelled.is_set():
             return None
@@ -64,6 +70,7 @@ class RosNavigationBridge:
             handle = self._wait_for_path_reply(request, deadline, cancelled)
         except TimeoutError:
             # An acceptance arriving after pause or timeout still needs to be cancelled.
+            # Cancel a planning goal accepted after the caller stopped waiting.
             def cancel_late(reply):
                 late_handle = reply.result()
                 if late_handle.accepted:
@@ -87,6 +94,7 @@ class RosNavigationBridge:
         points = [start, *((pose.pose.position.x, pose.pose.position.y) for pose in reply.result.path.poses), target]
         return sum(math.dist(left, right) for left, right in zip(points, points[1:]))
 
+    # Bound the wait for a planner reply and honor cancellation.
     @staticmethod
     def _wait_for_path_reply(future, deadline: float, cancelled: Event):
         ready = Event()
@@ -98,6 +106,7 @@ class RosNavigationBridge:
             remaining = deadline - time.monotonic()
         raise TimeoutError("Nav2 path planning interrupted or timed out")
 
+    # Build a map-frame target and return its identifier before navigation completes.
     def navigate(self, x: float, y: float, *, yaw: float = 0.0, behavior_tree: str = "") -> int:
         if not math.isfinite(yaw):
             raise ValueError("Navigation heading must be finite")
@@ -131,6 +140,7 @@ class RosNavigationBridge:
         future.add_done_callback(lambda receipt: self._goal_response(goal_id, receipt, yaw))
         return goal_id
 
+    # Mark the goal as cancelling and forward the request when a handle exists.
     def cancel(self) -> int:
         goal_id = self.adapter.request_cancel()
         with self._lock:
@@ -139,6 +149,7 @@ class RosNavigationBridge:
             handle.cancel_goal_async()
         return goal_id
 
+    # Process acceptance or rejection and subscribe to the final action result.
     def _goal_response(self, goal_id: int, future, yaw: float) -> None:
         with self._lock:
             if self._goal_id == goal_id:
@@ -167,8 +178,10 @@ class RosNavigationBridge:
         result = handle.get_result_async()
         result.add_done_callback(lambda receipt: self._result(goal_id, receipt, yaw))
 
+    # Fail a still-pending request if Nav2 never acknowledges it.
     def _acceptance_timeout(self, goal_id: int) -> None:
         with self._lock:
+            # An older timer can fire after a new goal has been submitted.
             if self._goal_id != goal_id:
                 return
             self._accept_timer = None
@@ -183,11 +196,13 @@ class RosNavigationBridge:
             f"No Nav2 goal response within {self.acceptance_timeout_s:.1f}s; "
             "navigation marked rejected")
 
+    # Disarm the acceptance deadline while holding the goal lock.
     def _cancel_accept_timer_locked(self) -> None:
         if self._accept_timer is not None:
             self._accept_timer.cancel()
             self._accept_timer = None
 
+    # Forward remaining distance for the matching goal.
     def _feedback(self, goal_id: int, message) -> None:
         distance = message.feedback.distance_remaining
         if not math.isfinite(distance) or distance < 0:
@@ -197,6 +212,7 @@ class RosNavigationBridge:
         except ValueError:
             pass
 
+    # Translate the final Nav2 status into the application result and log target error.
     def _result(self, goal_id: int, future, yaw: float) -> None:
         reason = None
         try:

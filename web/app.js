@@ -1,12 +1,18 @@
+// Run the simulation page with backend updates or a local grid model.
 const canvas = document.getElementById('mapCanvas');
 const ctx = canvas.getContext('2d');
 const width = 46;
 const height = 34;
 const map = Array(width * height).fill(0);
+// Convert a cell location to its row-major index.
 const index = (x, y) => y * width + x;
+// Check the simulated map boundaries.
 const inside = (x, y) => x >= 0 && y >= 0 && x < width && y < height;
+// Require a known free cell before planning through it.
 const free = (x, y) => inside(x, y) && map[index(x, y)] === 0;
+// Find the grid cell containing a continuous position.
 const cellOf = (point) => [Math.floor(point.x), Math.floor(point.y)];
+// Enumerate the four axis-aligned neighbours of a cell.
 const neighbors = (x, y) => [[x + 1, y], [x - 1, y], [x, y + 1], [x, y - 1]];
 
 for (let y = 0; y < height; y += 1) {
@@ -138,8 +144,10 @@ const translations = {
   },
 };
 let language = localStorage.getItem('rover-language') === 'en' ? 'en' : 'zh';
+// Look up a simulation label in the selected language.
 const t = (key) => translations[language][key];
 
+// Refresh the visible simulation labels.
 function setLanguage(nextLanguage) {
   language = nextLanguage;
   localStorage.setItem('rover-language', language);
@@ -160,6 +168,7 @@ function setLanguage(nextLanguage) {
   refreshUI();
 }
 
+// Record a localized event in the activity panel.
 function log(messageKey) {
   const item = document.createElement('li');
   const time = document.createElement('time');
@@ -172,6 +181,7 @@ function log(messageKey) {
   while (els.eventLog.children.length > 6) els.eventLog.lastChild.remove();
 }
 
+// Apply the latest server state to the simulation view.
 function applySnapshot(snapshot) {
   backendMode = true;
   state.x = snapshot.pose.x;
@@ -202,6 +212,7 @@ function applySnapshot(snapshot) {
   refreshUI();
 }
 
+// Try to use the server-backed simulation.
 async function connectBackend() {
   try {
     const response = await fetch('/api/state');
@@ -213,6 +224,7 @@ async function connectBackend() {
   }
 }
 
+// Subscribe to state updates from the backend.
 function openStateSocket() {
   const protocol = location.protocol === 'https:' ? 'wss:' : 'ws:';
   const socket = new WebSocket(`${protocol}//${location.host}/api/ws`);
@@ -243,7 +255,9 @@ function openStateSocket() {
   socket.onerror = () => socket.close();
 }
 
+// Queue actions so the backend receives them in the order they were issued.
 function sendBackend(action, payload = {}) {
+  // Post the command and apply the returned snapshot while the connection is active.
   const request = async () => {
     if (!backendConnected) return;
     try {
@@ -262,6 +276,7 @@ function sendBackend(action, payload = {}) {
   return commandQueue;
 }
 
+// Refresh an active manual control request.
 async function manualHeartbeat(control) {
   if (backendControl !== control) return;
   await sendBackend('manual', { control });
@@ -272,6 +287,7 @@ async function manualHeartbeat(control) {
   }
 }
 
+// Resize the map drawing surface for the available space.
 function resizeCanvas() {
   const rect = canvas.getBoundingClientRect();
   view.dpr = window.devicePixelRatio || 1;
@@ -283,14 +299,17 @@ function resizeCanvas() {
   draw();
 }
 
+// Convert simulation coordinates into drawing coordinates.
 function pixel(x, y) {
   return [view.offsetX + x * view.scale, view.offsetY + y * view.scale];
 }
 
+// Test whether a free cell touches unexplored space.
 function isFrontier(x, y) {
   return free(x, y) && neighbors(x, y).some(([nx, ny]) => inside(nx, ny) && map[index(nx, ny)] === -1);
 }
 
+// Render the simulated map, robot and route.
 function draw() {
   const rect = canvas.getBoundingClientRect();
   ctx.setTransform(view.dpr, 0, 0, view.dpr, 0, 0);
@@ -383,6 +402,7 @@ function draw() {
   ctx.restore();
 }
 
+// Search the free grid for a route to the target.
 function pathTo(target) {
   const [sx, sy] = cellOf(state);
   const [tx, ty] = cellOf(target);
@@ -410,6 +430,7 @@ function pathTo(target) {
   return route.reverse();
 }
 
+// Find an accessible boundary of the unexplored area.
 function nearestFrontier() {
   let best = null;
   let bestDistance = Infinity;
@@ -425,6 +446,7 @@ function nearestFrontier() {
   return best;
 }
 
+// Refresh buttons and readouts from the current task state.
 function refreshUI() {
   const disconnected = backendMode && !backendConnected;
   const displayMode = disconnected ? 'disconnected' : state.mode;
@@ -462,6 +484,7 @@ function refreshUI() {
   els.clock.textContent = new Date().toLocaleTimeString('en-GB', { hour12: false });
 }
 
+// End the current simulated task.
 function stopMission() {
   state.path = [];
   state.target = null;
@@ -471,6 +494,7 @@ function stopMission() {
   refreshUI();
 }
 
+// Begin motion for a held direction.
 function beginManual(control) {
   if (backendMode) {
     if (!backendConnected || !manualAvailable || backendControl) return;
@@ -491,6 +515,7 @@ function beginManual(control) {
   refreshUI();
 }
 
+// Release the matching direction and stop manual movement.
 function endManual(control) {
   if (backendMode) {
     if (backendControl !== control) return;
@@ -506,6 +531,7 @@ function endManual(control) {
   refreshUI();
 }
 
+// Prepare a route for a chosen or automatically selected destination.
 function launchTarget(target, exploring) {
   const route = pathTo(target);
   if (!route) {
@@ -526,6 +552,7 @@ function launchTarget(target, exploring) {
   return true;
 }
 
+// Expose nearby cells as the virtual robot moves.
 function revealAround(point) {
   for (let y = Math.floor(point.y - 3); y <= point.y + 3; y += 1) {
     for (let x = Math.floor(point.x - 3); x <= point.x + 3; x += 1) {
@@ -536,6 +563,7 @@ function revealAround(point) {
   }
 }
 
+// Advance the exploration search to another destination.
 function nextFrontier() {
   const next = nearestFrontier();
   if (!next) {
@@ -550,6 +578,7 @@ function nextFrontier() {
   if (launchTarget(next, true)) log('frontierSelected');
 }
 
+// Handle completion of a simulated route.
 function arrive() {
   state.path = [];
   if (state.mode === 'explore') {
@@ -679,6 +708,7 @@ els.stopExploreButton.addEventListener('click', () => {
 document.getElementById('centerButton').addEventListener('click', () => { state.focusPulse = 1; });
 
 let lastFrame = performance.now();
+// Advance the local simulation and repaint the scene.
 function tick(now) {
   if (backendMode) {
     draw();

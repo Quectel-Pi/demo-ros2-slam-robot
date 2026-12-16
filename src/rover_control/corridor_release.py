@@ -1,3 +1,4 @@
+# Decide whether the corridor trial still has approval and a clear route.
 """Operator release policy for simulated corridor exploration."""
 
 import math
@@ -5,6 +6,7 @@ from threading import Lock
 import time
 
 
+# Measure the shortest distance from a point to the reference route.
 def path_distance(point, path) -> float:
     nearest = math.dist(point, path[0])
     for start, end in zip(path, path[1:]):
@@ -18,6 +20,7 @@ def path_distance(point, path) -> float:
     return nearest
 
 
+# Check whether observed points obstruct the route corridor.
 def path_obstructed(scan_points, path, clearance_m: float) -> bool:
     xs, ys = zip(*path)
     x_min = math.nextafter(min(xs) - clearance_m, -math.inf)
@@ -28,11 +31,14 @@ def path_obstructed(scan_points, path, clearance_m: float) -> bool:
                and path_distance((x, y), path) <= clearance_m for x, y in scan_points)
 
 
+# Require the proposed path to remain close to the reference route.
 def follows_path(path, reference) -> bool:
     return all(path_distance(point, reference) <= 0.08 for point in path)
 
 
+# Track operator approval and observation freshness for corridor trials.
 class CorridorRelease:
+    # Initialize the release state without an authorized operator.
     def __init__(self, clock=time.monotonic) -> None:
         self.clock = clock
         self.lock = Lock()
@@ -56,6 +62,7 @@ class CorridorRelease:
         self.replacement_goal = None
         self.scan_gap_at = None
 
+    # Evaluate readiness before requesting explicit operator approval.
     def precheck(self, client_id: str, pose_and_map_ready: bool) -> None:
         with self.lock:
             now = self.clock()
@@ -69,6 +76,7 @@ class CorridorRelease:
             self.owner, self.heartbeat_at, self.precheck_at = client_id, now, now
             self.phase = "prechecked"
 
+    # Bind a checked trial to the approving client and revision.
     def release(self, client_id: str, pose_and_map_ready: bool) -> None:
         with self.lock:
             now = self.clock()
@@ -80,12 +88,14 @@ class CorridorRelease:
                 raise RuntimeError("Precheck inputs changed; run Precheck again")
             self.phase = "released"
 
+    # Refresh the authorized client's presence.
     def heartbeat(self, client_id: str) -> None:
         with self.lock:
             now = self.clock()
             if client_id == self.owner and self._online(now):
                 self.heartbeat_at = now
 
+    # Prepare to check a replacement route after conditions change.
     def prepare_replan(self) -> bool:
         with self.lock:
             now = self.clock()
@@ -96,6 +106,7 @@ class CorridorRelease:
             self.goal_at = None
             return True
 
+    # Associate a new destination with the current release.
     def begin_goal(self, *, returning: bool = False, replacement_goal=None) -> None:
         with self.lock:
             phase = "awaiting_confirmation" if replacement_goal is not None else "released"
@@ -105,6 +116,7 @@ class CorridorRelease:
             self.returning = returning
             self.replacement_goal = replacement_goal
 
+    # Clear the active goal when its navigation attempt ends.
     def end_goal(self, succeeded: bool) -> None:
         with self.lock:
             if self.phase == "fault":
@@ -118,10 +130,12 @@ class CorridorRelease:
             else:
                 self._disarm()
 
+    # Withdraw the trial release under the policy lock.
     def disarm(self) -> None:
         with self.lock:
             self._disarm()
 
+    # Reset release state for callers already holding the lock.
     def _disarm(self) -> None:
         self.phase = "idle"
         self.owner = self.goal_at = self.hold_at = self.clear_at = None
@@ -130,12 +144,15 @@ class CorridorRelease:
         self.replacement_goal = None
         self.scan_gap_at = None
 
+    # Check whether the owner has sent a recent heartbeat.
     def _online(self, now: float) -> bool:
         return self.owner is not None and now - self.heartbeat_at <= 3.0
 
+    # Require a recent observation that is ready and unobstructed.
     def _clear_and_fresh(self, now: float) -> bool:
         return self.ready and not self.blocked and now - self.observation_at <= 0.25
 
+    # Report the current phase and whether the previous check still applies.
     def snapshot(self) -> dict:
         with self.lock:
             now = self.clock()
@@ -145,6 +162,7 @@ class CorridorRelease:
                     "route_revision": self.revision if current is not None else None,
                     "route": current, "fault": self.fault}
 
+    # Approve only the current detour revision from the browser that owns this trial.
     def confirm(self, client_id: str, revision: int | None) -> None:
         with self.lock:
             now = self.clock()
@@ -155,6 +173,7 @@ class CorridorRelease:
             self.approved, self.candidate = self.candidate, None
             self.phase = "detour"
 
+    # Update the release decision as obstacle and route observations arrive.
     def observe(self, *, position, ready: bool, blocked: bool, route,
                 global_at: float, local_at: float, goal_accepted: bool = True,
                 violation_at: float = -math.inf, scan_transform_pending: bool = False) -> bool:

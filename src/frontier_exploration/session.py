@@ -1,3 +1,4 @@
+# Turn planner decisions and navigation feedback into exploration state transitions.
 """ROS-independent exploration task state machine.
 
 Actions request navigation operations; they never imply Nav2 accepted or
@@ -12,6 +13,7 @@ import math
 from .frontier import FrontierPlanner, OccupancyGrid, Point
 
 
+# Describe the next request to the navigation bridge and the reason for it.
 @dataclass(frozen=True)
 class ExplorationAction:
     kind: str = "none"
@@ -20,7 +22,9 @@ class ExplorationAction:
     reason: str | None = None
 
 
+# Track one exploration task independently of ROS callbacks.
 class ExplorationSession:
+    # Keep the planner, progress limits and current goal together.
     def __init__(self, planner: FrontierPlanner, *, goal_timeout_s: float = 90.0,
                  map_stall_timeout_s: float = 60.0) -> None:
         if not all(math.isfinite(v) and v > 0 for v in
@@ -47,6 +51,7 @@ class ExplorationSession:
         self._after_cancel: str | None = None
         self._cancel_reason: str | None = None
 
+    # Begin a new search with fresh progress and failure tracking.
     def start(self, now: float) -> None:
         self._check_time(now)
         if self.state not in ("idle", "complete", "exhausted"):
@@ -64,15 +69,19 @@ class ExplorationSession:
         self.state = "selecting"
         self.reason = None
 
+    # Suspend selection and request cancellation if a goal is active.
     def pause(self, reason: str = "user_paused") -> ExplorationAction:
         return self._halt("paused", reason)
 
+    # Leave the current route and ask for a new corridor candidate.
     def reselect(self) -> ExplorationAction:
         return self._halt("selecting", "corridor_replan")
 
+    # End the task and withdraw any active goal.
     def stop(self) -> ExplorationAction:
         return self._halt("idle", "user_stopped")
 
+    # Restart selection after a pause using the current clock.
     def resume(self, now: float) -> None:
         self._check_time(now)
         if self.state != "paused":
@@ -84,6 +93,7 @@ class ExplorationSession:
         self._awaiting_map = False
         self._map_at_arrival = None
 
+    # Use sensor health, map progress and goal timeouts to decide the next action.
     def step(self, grid: OccupancyGrid | None, robot: Point | None, now: float,
              *, emergency_stop: bool = False, battery_low: bool = False,
              previous_goal: Point | None = None, opening_visible=None,
@@ -181,6 +191,7 @@ class ExplorationSession:
             self._corridor_end_goal_id = goal_id
         return ExplorationAction("send_goal", goal_id, selected.position)
 
+    # Update goal history and search state when navigation finishes.
     def on_navigation_result(self, goal_id: int, outcome: str) -> None:
         if goal_id != self.active_goal_id or self.state not in ("goal_in_flight", "cancelling"):
             raise ValueError("Navigation result does not match the active goal")
@@ -215,6 +226,7 @@ class ExplorationSession:
         self._goal_started_at = None
         self._opening = None
 
+    # Defer the requested state change until an active goal finishes cancelling.
     def _halt(self, target_state: str, reason: str) -> ExplorationAction:
         if self.state == "cancelling":
             if target_state == "idle":
@@ -232,10 +244,12 @@ class ExplorationSession:
         self.reason = reason
         return ExplorationAction(reason=reason)
 
+    # Detect a lack of map progress over the configured interval.
     def _stalled(self, now: float) -> bool:
         return (self._last_map_progress_at is not None and
                 now - self._last_map_progress_at >= self.map_stall_timeout_s)
 
+    # Reject invalid clock values before calculating elapsed time.
     @staticmethod
     def _check_time(now: float) -> None:
         if not math.isfinite(now):

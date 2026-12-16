@@ -1,9 +1,11 @@
+# Save a ROS occupancy map with separate free, occupied and unknown values.
 """Save occupancy classes as a Nav2 trinary map."""
 
 from pathlib import Path
 import subprocess
 
 
+# Run the Nav2 map saver and report the produced files or failure.
 def save_trinary_map(directory: Path) -> dict:
     directory = Path(directory)
     map_base = directory / "map"

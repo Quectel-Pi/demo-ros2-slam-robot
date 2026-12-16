@@ -1,3 +1,4 @@
+// Connect Vue state to the robot HTTP endpoints and the live control socket.
 import { onMounted, onUnmounted, ref, shallowRef } from 'vue'
 
 export type Point = { x: number; y: number }
@@ -34,6 +35,7 @@ type Simulation = { source: 'simulation'; client_id: string; mode: string; manua
 export type SystemState = { nodes: string[]; uptime_s: number;
   logs: { time: number; level: string; node: string; message: string }[] }
 
+// Send an HTTP request and surface the server's error message.
 export async function request<T>(path: string, body?: unknown): Promise<T> {
   const response = await fetch(path, body === undefined ? { cache: 'no-store' } : {
     method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body),
@@ -45,6 +47,7 @@ export async function request<T>(path: string, body?: unknown): Promise<T> {
   return response.json() as Promise<T>
 }
 
+// Share reactive robot state, connectivity and operator actions across the page.
 export function useOperator() {
   const grid = shallowRef<Grid | null>(null)
   const state = shallowRef<State | null>(null)
@@ -60,18 +63,22 @@ export function useOperator() {
   let disposed = false
   let viewingCamera = false
 
+  // Keep the session alive and tell the server whether this client needs video.
   function sendHeartbeat(connection: WebSocket | null) {
     if (connection?.readyState === WebSocket.OPEN) {
       connection.send(viewingCamera && caps.value.camera_on_demand ? 'camera:heartbeat' : 'heartbeat')
     }
   }
 
+  // Report a change in camera demand without waiting for the next heartbeat.
   function watchCamera(viewing: boolean) {
     viewingCamera = viewing
     sendHeartbeat(socket)
   }
 
+  // Fetch a changed grid without overlapping map downloads.
   async function updateMap(connection: WebSocket) {
+    // State updates carry a revision so a large map only needs one successful fetch per version.
     if (mapPending || !state.value || lastRevision === state.value.map_revision) return
     mapPending = true
     const revision = state.value.map_revision
@@ -86,6 +93,7 @@ export function useOperator() {
     }
   }
 
+  // Read capabilities and open a state socket for this page instance.
   async function connect() {
     caps.value = await request<Capabilities>('/api/robot/capabilities').catch(() => ({}))
     if (disposed) return
@@ -95,6 +103,7 @@ export function useOperator() {
       sendHeartbeat(connection)
       heartbeat = window.setInterval(() => { sendHeartbeat(connection) }, 500)
     }
+    // Normalize simulator and live messages so both views use the same reactive state.
     connection.onmessage = (event: MessageEvent<string>) => {
       const snapshot = JSON.parse(event.data) as State | Simulation
       if (snapshot.source === 'simulation') {
@@ -102,6 +111,7 @@ export function useOperator() {
         simulation.value = true
         caps.value = { navigation: true, exploration: true, manual: true }
         const scale = 0.1
+        // Convert simulation grid units into the display's map coordinates.
         const mapPoint = (p: Point) => ({ x: p.x * scale, y: p.y * scale })
         if (!grid.value || sim.map.some((value, index) => value !== grid.value?.data[index])) {
           grid.value = { width: 46, height: 34, resolution: scale, origin: { x: 0, y: 0, yaw: 0 }, data: sim.map }
@@ -128,6 +138,7 @@ export function useOperator() {
       }
       online.value = true
     }
+    // Clear control state for the lost session before attempting a new connection.
     connection.onclose = () => {
       online.value = false
       state.value = null
@@ -146,6 +157,7 @@ export function useOperator() {
     socket?.close()
   })
 
+  // Attach the active client identity when submitting an operator action.
   async function action(path: string, payload: Record<string, unknown> = {}) {
     if (!online.value || !state.value?.client_id) throw new Error('Connect to the rover first')
     message.value = ''
@@ -157,6 +169,7 @@ export function useOperator() {
     }
   }
 
+  // Send a direction or stop using the transport selected for this runtime.
   function drive(control: Direction | 'stop') {
     if (simulation.value) {
       const name = control === 'turn_left' ? 'rotate-left' : control === 'turn_right' ? 'rotate-right' : control

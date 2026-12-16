@@ -1,3 +1,4 @@
+# Expose simulation and live robot features through the same HTTP and WebSocket application.
 """FastAPI entry point for the local-only Web simulation."""
 
 from __future__ import annotations
@@ -31,6 +32,7 @@ OPERATOR_STATE_PERIOD_S = .25
 LOG = logging.getLogger("uvicorn.error")
 
 
+# Validate a simulator command and its optional arguments.
 class Command(BaseModel):
     action: str
     client_id: str | None = None
@@ -39,22 +41,26 @@ class Command(BaseModel):
     y: float | None = None
 
 
+# Carry a browser identity and a target in map coordinates.
 class RobotGoal(BaseModel):
     client_id: str
     x: float
     y: float
 
 
+# Identify the client requesting cancellation.
 class RobotCancel(BaseModel):
     client_id: str
 
 
+# Describe an exploration action and any trial-specific options.
 class RobotExplore(BaseModel):
     client_id: str
     action: str
     route_revision: int | None = None
 
 
+# Build the HTTP and WebSocket interface for the supplied simulator or ROS runtime.
 def create_app(simulation: Simulation | None = None,
                ros_adapter: RosStateAdapter | None = None,
                navigation=None, exploration=None,
@@ -74,6 +80,7 @@ def create_app(simulation: Simulation | None = None,
     corridor = getattr(exploration, "release_policy", None)
     app = FastAPI(title="Rover ROS State" if ros_adapter is not None else "Rover Web Simulation")
 
+    # Tell the idle timer whether motion, exploration or checkpoint matching is still in progress.
     def operation_active() -> bool | None:
         controls = operator.control.operation_in_use() if operator is not None else False
         exploring = exploration.has_running_task() if exploration is not None else False
@@ -86,6 +93,7 @@ def create_app(simulation: Simulation | None = None,
 
     app.state.operation_active = operation_active
 
+    # Revoke autonomous control and cancel any outstanding Nav2 goal during shutdown.
     def end_operation() -> None:
         if operator is not None:
             operator.control.revoke_autonomy()
@@ -97,6 +105,7 @@ def create_app(simulation: Simulation | None = None,
 
     app.state.end_operation = end_operation
 
+    # Return a snapshot for the simulation page.
     @app.get("/api/state")
     def state() -> dict:
         nonlocal manual_owner
@@ -110,10 +119,12 @@ def create_app(simulation: Simulation | None = None,
 
     if ros_adapter is not None:
         if camera_frames is not None:
+            # Report whether a recent camera image is available.
             @app.get("/api/robot/camera/status")
             def camera_status() -> dict:
                 return camera_frames.status()
 
+            # Serve one recent JPEG for clients that fetch frames individually.
             @app.get("/api/robot/camera/frame.jpg")
             async def camera_frame() -> Response:
                 _, jpeg = camera_frames.latest()
@@ -121,11 +132,13 @@ def create_app(simulation: Simulation | None = None,
                     raise HTTPException(status_code=503, detail="Camera unavailable")
                 return Response(jpeg, media_type="image/jpeg", headers={"Cache-Control": "no-store"})
 
+            # Open a multipart response for continuous camera preview.
             @app.get("/api/robot/camera/stream")
             async def camera_stream():
                 if camera_frames.latest()[1] is None:
                     raise HTTPException(status_code=503, detail="Camera unavailable")
 
+                # Yield successive JPEGs while the preview is available.
                 async def frames():
                     last_sequence = -1
                     while True:
@@ -143,6 +156,7 @@ def create_app(simulation: Simulation | None = None,
                                          media_type="multipart/x-mixed-replace; boundary=frame",
                                          headers={"Cache-Control": "no-store"})
 
+        # Return the robot snapshot including map data for a full refresh.
         @app.get("/api/robot/state")
         def robot_state() -> JSONResponse:
             state = ros_adapter.snapshot()
@@ -150,10 +164,12 @@ def create_app(simulation: Simulation | None = None,
                 state["exploration"] = exploration.snapshot()
             return JSONResponse(state)
 
+        # Expose laser returns and the available laser odometry.
         @app.get("/api/robot/lidar")
         def robot_lidar() -> dict:
             return ros_adapter.laser_snapshot()
 
+        # Tell the page which features this runtime has enabled.
         @app.get("/api/robot/capabilities")
         def robot_capabilities() -> dict:
             if operator is not None:
@@ -185,6 +201,7 @@ def create_app(simulation: Simulation | None = None,
                     "exploration": exploration is not None}
 
         if navigation is not None and corridor is None:
+            # Check session, control ownership and localization before submitting a Nav2 goal.
             @app.post("/api/robot/navigate")
             def robot_navigate(request: RobotGoal) -> dict:
                 nonlocal navigation_owner, exploration_owner
@@ -223,6 +240,7 @@ def create_app(simulation: Simulation | None = None,
                                     limit_cm = round(navigation_limit_m * 100)
                                     raise ValueError(f"Select a goal 20–{limit_cm} cm ahead of the current rover "
                                                      "heading, with at most 16 cm sideways offset")
+                            # The page selects a position. Use the vehicle's current heading for the final orientation.
                             goal_id = navigation.navigate(request.x, request.y, yaw=pose[2])
                             operator.control.begin_autonomy(request.client_id)
                         else:
@@ -236,6 +254,7 @@ def create_app(simulation: Simulation | None = None,
                     exploration_owner = None
                     return {"goal_id": goal_id, "status": "requested"}
 
+            # Validate the client before requesting cancellation of its navigation task.
             @app.post("/api/robot/cancel")
             def robot_cancel(request: RobotCancel) -> dict:
                 with lock:
@@ -250,6 +269,7 @@ def create_app(simulation: Simulation | None = None,
                     return {"goal_id": goal_id, "status": "cancel_requested"}
 
         if exploration is not None:
+            # Dispatch exploration controls to the active exploration bridge.
             @app.post("/api/robot/explore")
             def robot_explore(request: RobotExplore) -> dict:
                 nonlocal exploration_owner, navigation_owner
@@ -294,6 +314,7 @@ def create_app(simulation: Simulation | None = None,
                         raise HTTPException(status_code=409, detail=str(exc)) from exc
                     return state
 
+    # Apply an HTTP command to the simulator and return the resulting state.
     @app.post("/api/command")
     def command(request: Command) -> dict:
         nonlocal manual_owner
@@ -321,6 +342,7 @@ def create_app(simulation: Simulation | None = None,
                 manual_owner = None
             return snapshot
 
+    # Give each connected browser a session and manage its lifetime.
     @app.websocket("/api/ws")
     async def state_stream(websocket: WebSocket) -> None:
         nonlocal manual_owner, navigation_owner, exploration_owner
@@ -330,6 +352,7 @@ def create_app(simulation: Simulation | None = None,
             return
         client_id = secrets.token_urlsafe(18)
         await websocket.accept()
+        # Add this client to the set of active sessions.
         def register() -> None:
             with lock:
                 sessions.add(client_id)
@@ -342,6 +365,7 @@ def create_app(simulation: Simulation | None = None,
             if operator is not None:
                 connection = next(operator_connections)
 
+                # Measure the gap between successive browser heartbeats.
                 def remember_heartbeat(received: float) -> None:
                     nonlocal last_heartbeat
                     if trace is not None:
@@ -382,6 +406,7 @@ def create_app(simulation: Simulation | None = None,
             if trace is not None and connection is not None:
                 trace.offer("web_socket_closed", {"connection": connection, "close_code": close_code,
                                                    "heartbeat_age_s": heartbeat_age})
+            # Release resources and control associated with the departing client.
             def disconnect() -> None:
                 nonlocal manual_owner, navigation_owner, exploration_owner
                 if operator is not None:
@@ -421,10 +446,12 @@ def create_app(simulation: Simulation | None = None,
 
             await run_in_threadpool(disconnect)
 
+    # Run state delivery and control reception concurrently for one operator.
     async def operator_stream(websocket: WebSocket, client_id: str, connection: int, remember_heartbeat) -> None:
         error = None
         capabilities = robot_capabilities()
 
+        # Combine robot, path and control information into a compact WebSocket payload.
         def snapshot(capabilities, current_error) -> str:
             state = ros_adapter.snapshot(include_map=False)
             if exploration is not None:
@@ -445,6 +472,8 @@ def create_app(simulation: Simulation | None = None,
                 state["capabilities"] = capabilities
             return json.dumps(state, separators=(",", ":"), ensure_ascii=False)
 
+        # Receive heartbeats independently so a slow state transmission cannot delay their processing.
+        # Prepare snapshots away from the event loop and send them to the browser.
         async def send_states() -> None:
             nonlocal capabilities, error
             while True:
@@ -460,6 +489,7 @@ def create_app(simulation: Simulation | None = None,
                 capabilities = None
                 await asyncio.sleep(OPERATOR_STATE_PERIOD_S)
 
+        # Handle heartbeats, camera demand and manual drive messages as they arrive.
         async def receive_commands() -> None:
             nonlocal error
             while True:
@@ -481,6 +511,7 @@ def create_app(simulation: Simulation | None = None,
                             command.get("control"), str):
                         raise ValueError("Invalid manual command")
 
+                    # Apply a manual control request under the shared session checks.
                     def drive() -> None:
                         with lock:
                             if corridor is not None:
@@ -522,6 +553,7 @@ def create_app(simulation: Simulation | None = None,
     if operator_dir.is_dir():
         app.mount("/operator-assets", StaticFiles(directory=operator_dir), name="operator-assets")
 
+        # Serve the built Vue interface for the operator.
         @app.get("/operator")
         def operator_page() -> FileResponse:
             return FileResponse(operator_dir / "index.html", headers={"Cache-Control": "no-cache"})
@@ -530,6 +562,7 @@ def create_app(simulation: Simulation | None = None,
         from .test_api import register_test_routes
         register_test_routes(app, test_controller)
     if ros_adapter is not None:
+        # Choose the landing page for the configured runtime.
         @app.get("/")
         def root_page() -> FileResponse:
             if operator is not None:
@@ -539,6 +572,7 @@ def create_app(simulation: Simulation | None = None,
             page = "test.html" if test_controller is not None else "robot.html"
             return FileResponse(web_dir / page)
 
+        # Serve the robot monitoring interface.
         @app.get("/robot")
         def robot_page() -> FileResponse:
             return FileResponse(web_dir / "robot.html")
@@ -547,6 +581,7 @@ def create_app(simulation: Simulation | None = None,
     return app
 
 
+# Start the standalone simulation server. The board service enters through rover_base instead.
 def main() -> None:
     import uvicorn
 

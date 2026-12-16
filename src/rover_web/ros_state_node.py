@@ -1,3 +1,4 @@
+# Own the ROS execution threads and expose their state to the Web runtime.
 """ROS 2 sensor state and opt-in navigation for the Web adapter."""
 
 from __future__ import annotations
@@ -17,10 +18,13 @@ from .camera import CameraFrameStore
 from .ros_adapter import RosStateAdapter
 
 
+# Convert ROS sensor messages to the Web adapter's data types.
 class RosStateBridge:
+    # Bind the shared state adapter to the sensor conversion callbacks.
     def __init__(self, adapter: RosStateAdapter) -> None:
         self.adapter = adapter
 
+    # Convert occupancy data and origin metadata into the planner grid.
     def on_map(self, message) -> None:
         if message.header.frame_id != "map":
             raise ValueError("OccupancyGrid must use the map frame")
@@ -33,6 +37,7 @@ class RosStateBridge:
             origin.position.x, origin.position.y, tuple(message.data), yaw,
         ))
 
+    # Extract planar position and yaw from a vehicle transform.
     def on_transform(self, transform) -> None:
         translation = transform.transform.translation
         rotation = transform.transform.rotation
@@ -40,11 +45,13 @@ class RosStateBridge:
                          1 - 2 * (rotation.y * rotation.y + rotation.z * rotation.z))
         self.adapter.update_pose(translation.x, translation.y, yaw)
 
+    # Convert laser measurements into points for the display.
     def on_scan(self, message, transform) -> list[dict[str, float]]:
         points = self.scan_points(message, transform)
         self.adapter.update_scan(points)
         return points
 
+    # Filter unusable ranges and project polar readings onto the scan plane.
     @staticmethod
     def scan_points(message, transform) -> list[dict[str, float]]:
         translation = transform.transform.translation
@@ -66,6 +73,7 @@ class RosStateBridge:
             })
         return points
 
+    # Update the laser odometry display from the incoming pose.
     def on_laser_odometry(self, message) -> None:
         pose = message.pose.pose
         rotation = pose.orientation
@@ -73,6 +81,7 @@ class RosStateBridge:
                          1 - 2 * (rotation.y * rotation.y + rotation.z * rotation.z))
         self.adapter.update_laser_pose(pose.position.x, pose.position.y, yaw)
 
+    # Convert battery measurements and their validity into operator state.
     def on_battery(self, message, now_ns: int) -> None:
         stamp = message.header.stamp
         stamp_ns = stamp.sec * 10**9 + stamp.nanosec
@@ -88,6 +97,7 @@ class RosStateBridge:
             self.adapter.update_battery_voltage(message.voltage, age)
 
 
+# Create the requested ROS nodes, run their executors and clean up on exit.
 @contextmanager
 def ros_runtime(navigation_enabled=False, exploration_enabled=True, test_enabled=False, *,
                 operation=None, maps_path=None, hardware=False, trace=None, camera_preview=None):
@@ -122,7 +132,9 @@ def ros_runtime(navigation_enabled=False, exploration_enabled=True, test_enabled
     operator_maps = None
     slam_mapping = None
 
+    # Collect transform timing alongside the transforms used for control.
     class ControlTransformListener(TransformListener):
+        # Attach transform reception to its dedicated node.
         def __init__(self, buffer, node) -> None:
             self.links = {}
             # Live TF can skip lost samples. Static transforms retain the latched listener QoS.
@@ -131,6 +143,7 @@ def ros_runtime(navigation_enabled=False, exploration_enabled=True, test_enabled
                 qos.reliability = ReliabilityPolicy.BEST_EFFORT
             super().__init__(buffer, node, qos=qos)
 
+        # Record incoming link timestamps as the transform buffer is updated.
         def callback(self, message) -> None:
             received = time.time_ns()
             super().callback(message)
@@ -141,7 +154,9 @@ def ros_runtime(navigation_enabled=False, exploration_enabled=True, test_enabled
                     if stamp >= self.links.get(link, (0, 0))[0]:
                         self.links[link] = stamp, received
 
+    # Coordinate sensor callbacks, map display and operator pose updates.
     class RosStateNode(Node):
+        # Create the subscriptions and timers needed by this runtime mode.
         def __init__(self, tf_node, sensor_node, control_node) -> None:
             super().__init__("rover_web_standby" if standby else "rover_web_state")
             self.odom_at = -math.inf
@@ -175,6 +190,7 @@ def ros_runtime(navigation_enabled=False, exploration_enabled=True, test_enabled
             self.tf_listener = ControlTransformListener(self.tf_buffer, tf_node)
             self.pose_timer = tf_node.create_timer(0.2, self.update_pose)
 
+        # Trace incoming odometry and refresh readiness only for a recent measurement.
         def on_odom(self, message) -> None:
             if self.trace is not None:
                 self.trace.offer("odometry", message)
@@ -182,11 +198,13 @@ def ros_runtime(navigation_enabled=False, exploration_enabled=True, test_enabled
             if stamp > 0 and 0 <= (self.get_clock().now().nanoseconds - stamp) / 1e9 < 0.5:
                 self.odom_at = time.monotonic()
 
+        # Pass laser odometry to the display adapter.
         def on_laser_odom(self, message) -> None:
             if self.trace is not None:
                 self.trace.offer("rf2o", message)
             bridge.on_laser_odometry(message)
 
+        # Distribute the new map to state tracking and any pending SLAM restore.
         def on_map(self, message: OccupancyGridMsg) -> None:
             try:
                 bridge.on_map(message)
@@ -196,10 +214,12 @@ def ros_runtime(navigation_enabled=False, exploration_enabled=True, test_enabled
             except ValueError as exc:
                 self.get_logger().warning(f"Map rejected: {exc}")
 
+        # Forward compressed camera images to the shared preview store.
         def on_camera(self, message: CompressedImage) -> None:
             if "jpeg" in message.format.lower():
                 camera_frames.update(message.data)
 
+        # Route battery telemetry through the sensor adapter.
         def on_battery(self, message: BatteryState) -> None:
             try:
                 bridge.on_battery(message, self.get_clock().now().nanoseconds)
@@ -207,6 +227,7 @@ def ros_runtime(navigation_enabled=False, exploration_enabled=True, test_enabled
                 self.get_logger().warning(f"Battery report rejected: {exc}",
                                           throttle_duration_sec=5.0)
 
+        # Update obstacle status and the controller's view of the guard.
         def on_guard(self, message: String) -> None:
             if self.trace is not None:
                 self.trace.offer("guard", message)
@@ -221,6 +242,7 @@ def ros_runtime(navigation_enabled=False, exploration_enabled=True, test_enabled
                         operator.control.mark_guard(state, stamp)
                 adapter.update_guard(payload)
 
+        # Check scan timing and prepare the data needed by control and display.
         def on_scan(self, message: LaserScan) -> None:
             if self.trace is not None:
                 self.trace.offer("scan", message)
@@ -251,6 +273,7 @@ def ros_runtime(navigation_enabled=False, exploration_enabled=True, test_enabled
                 self._scan_display_at = now
             self.render_scan(message, transform, stamp)
 
+        # Refresh the visible scan from buffered sensor data.
         def update_scan_display(self) -> None:
             sample = self._scan_sample
             if sample is not None and sample is not self._displayed_scan:
@@ -259,6 +282,7 @@ def ros_runtime(navigation_enabled=False, exploration_enabled=True, test_enabled
             if operator is not None and operator.known_map and sample is not None:
                 self.match_buffered_scan(sample[2])
 
+        # Pair a buffered scan with an available transform for alignment checks.
         def match_buffered_scan(self, latest_stamp) -> None:
             now = self.get_clock().now().nanoseconds
             for message, transform, stamp, received_at in reversed(self._match_scans.copy()):
@@ -276,6 +300,7 @@ def ros_runtime(navigation_enabled=False, exploration_enabled=True, test_enabled
             if self.trace is not None and latest_stamp > self._last_match_scan:
                 self.trace.offer("saved_map_match", {"scan_stamp_ns": latest_stamp, "result": "waiting_for_scan_tf"})
 
+        # Project laser points into the display frame at the chosen timestamp.
         def render_scan(self, message, transform, stamp) -> None:
             points = bridge.on_scan(message, transform)
             if (operator is not None and operator.known_map
@@ -287,6 +312,7 @@ def ros_runtime(navigation_enabled=False, exploration_enabled=True, test_enabled
                     map_transform = None
                 operator.on_map_scan(stamp, points, map_transform)
 
+        # Look up the vehicle in the map and reject missing or stale transforms.
         def update_pose(self) -> None:
             try:
                 transform = self.tf_buffer.lookup_transform("map", "base_link", Time())
@@ -300,6 +326,7 @@ def ros_runtime(navigation_enabled=False, exploration_enabled=True, test_enabled
             stamp = Time.from_msg(transform.header.stamp).nanoseconds
             checked = self.get_clock().now().nanoseconds
             if operator is not None:
+                # Measure the age of the transform itself. Reading it again cannot make it newer.
                 age = (checked - stamp) / 1e9
                 if not (stamp > 0 and 0 <= age < 0.5):
                     self.report_pose_loss(f"Robot pose outside freshness window: tf_age={age:.3f}s")
@@ -310,12 +337,14 @@ def ros_runtime(navigation_enabled=False, exploration_enabled=True, test_enabled
                 operator.control.mark_pose(True, stamp)
             self.trace_pose_lookup(stamp, checked)
 
+        # Record transform source and receipt times for localization diagnostics.
         def trace_pose_lookup(self, stamp, checked) -> None:
             if self.trace is not None:
                 links = {f"{parent}->{child}": {"source_ns": source, "received_ns": received}
                          for (parent, child), (source, received) in self.tf_listener.links.items()}
                 self.trace.offer("pose_lookup", {"source_ns": stamp, "checked_ros_ns": checked, "links": links})
 
+        # Invalidate the pose and preserve the reason for control decisions.
         def report_pose_loss(self, reason: str) -> None:
             operator.control.mark_pose(False, issue=reason)
             adapter.clear_pose()
@@ -433,6 +462,7 @@ def ros_runtime(navigation_enabled=False, exploration_enabled=True, test_enabled
         node.trace = record_operation(node, trace, control_node=control_node)
     tf_executor = tf_thread = None
     if tf_node is not None:
+        # Process transforms separately so large map callbacks cannot delay them.
         tf_executor = SingleThreadedExecutor()
         tf_executor.add_node(tf_node)
         tf_thread = Thread(target=tf_executor.spin, name="rover-web-tf", daemon=True)
@@ -467,11 +497,13 @@ def ros_runtime(navigation_enabled=False, exploration_enabled=True, test_enabled
     ros_thread = Thread(target=executor.spin, daemon=True)
     ros_thread.start()
 
+    # Check the runtime threads required for continued operation.
     def alive() -> bool:
         return (ros_thread.is_alive() and (tf_thread is None or tf_thread.is_alive()) and
                 (sensor_thread is None or sensor_thread.is_alive()) and
                 (control_thread is None or control_thread.is_alive()))
 
+    # Require live threads, recent odometry, lidar and the motor bridge before startup completes.
     def ready() -> bool:
         now = time.monotonic()
         return (alive() and now - node.odom_at < 0.5
@@ -526,6 +558,7 @@ def ros_runtime(navigation_enabled=False, exploration_enabled=True, test_enabled
             rclpy.try_shutdown()
 
 
+# Run the standalone ROS Web adapter with the selected features.
 def main(navigation_enabled: bool = False, exploration_enabled: bool = True,
          test_enabled: bool = False) -> None:
     import uvicorn
@@ -535,6 +568,7 @@ def main(navigation_enabled: bool = False, exploration_enabled: bool = True,
                     port=int(os.environ.get("ROVER_WEB_PORT", "8766")), access_log=False)
 
 
+# Enable navigation for the standalone entry point.
 def navigation_main() -> None:
     enabled = os.environ.get("ROVER_ENABLE_EXPLORATION", "true")
     if enabled not in ("true", "false"):
@@ -542,6 +576,7 @@ def navigation_main() -> None:
     main(navigation_enabled=True, exploration_enabled=enabled == "true")
 
 
+# Start the separate phone test interface.
 def test_main() -> None:
     main(navigation_enabled=False, exploration_enabled=False, test_enabled=True)
 

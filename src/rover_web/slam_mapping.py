@@ -1,3 +1,4 @@
+# Restore a SLAM checkpoint and verify its alignment before continuing to map.
 """Save SLAM Toolbox checkpoints and gate motion while restoring a map."""
 
 import math
@@ -8,7 +9,9 @@ from .operator_maps import GRAPH_FILES
 from .ros_operator import SENSOR_TIMEOUT, service_result
 
 
+# Coordinate SLAM graph persistence, restored pose checks and operator confirmation.
 class SlamMapping:
+    # Prepare SLAM service clients and alignment tracking.
     def __init__(self, node) -> None:
         from geometry_msgs.msg import PoseWithCovarianceStamped
         from slam_toolbox.srv import DeserializePoseGraph, SerializePoseGraph
@@ -33,12 +36,14 @@ class SlamMapping:
         self.failure_reason = None
         self.reported_alignment = False
 
+    # Serialize the pose graph alongside the saved occupancy map.
     def save_graph(self, path) -> None:
         response = service_result(self.serializer, self.serialize_type.Request(filename=str(path)), timeout_s=15)
         if response.result != self.serialize_type.Response.RESULT_SUCCESS or not all(
                 (path.parent / file).is_file() and (path.parent / file).stat().st_size for file in GRAPH_FILES):
             raise RuntimeError("SLAM Toolbox could not save the mapping checkpoint")
 
+    # Request graph restoration and prepare the reference grid and target pose.
     def restore(self, name, path, grid, x: float, y: float, yaw: float) -> None:
         if not all(map(math.isfinite, (x, y, yaw))):
             raise ValueError("The initial pose must be finite")
@@ -80,6 +85,7 @@ class SlamMapping:
             self.match_until = monotonic() + 20.0
         self.node.get_logger().info(f"Saved map checkpoint loaded: {name}")
 
+    # Compare the reported SLAM position and heading with the requested start.
     def on_pose(self, message) -> None:
         stamp = message.header.stamp.sec * 10**9 + message.header.stamp.nanosec
         pose = message.pose.pose
@@ -102,6 +108,7 @@ class SlamMapping:
             else:
                 self.matched_at = None
 
+    # Compare a newly published grid with known cells from the checkpoint.
     def on_map(self, grid, stamp: int) -> None:
         with self.lock:
             if self.phase != "matching" or stamp <= self.before_restore or stamp < self.grid_at:
@@ -114,10 +121,13 @@ class SlamMapping:
             self.grid_at = stamp
             self.grid_agreement = agreement / len(self.reference)
 
+    # Require both pose agreement and a subsequent matching grid.
     def _verified(self) -> bool:
+        # Require a grid published after localization to avoid accepting stale map data.
         return (self.loaded and self.matched_at is not None and self.grid_at >= self.matched_at
                 and self.grid_agreement is not None and self.grid_agreement >= .8)
 
+    # Report the current restore phase and explain any wait or timeout.
     def snapshot(self) -> dict:
         with self.lock:
             reason = self.failure_reason
@@ -146,6 +156,7 @@ class SlamMapping:
                         f"pose_stamp={self.pose_at} raster_stamp={self.grid_at}")
             return {"status": self.phase, "name": self.name, **({"reason": reason} if reason else {})}
 
+    # Allow mapping to resume only after verified alignment and explicit confirmation.
     def confirm(self) -> None:
         with self.lock:
             if self.phase != "matching" or not self._verified():

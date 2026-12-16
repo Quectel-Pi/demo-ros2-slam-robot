@@ -1,3 +1,4 @@
+# Isolate sensor register access and calibration from ROS message handling.
 """Minimal MPU6050 reader with SI unit conversion and gyro zero-bias handling."""
 
 from __future__ import annotations
@@ -13,6 +14,7 @@ POWER_CONFIG = bytes((0x01, 0x00))  # Gyro PLL clock, all axes enabled.
 SAMPLE_CONFIG = bytes((0x09, 0x03, 0x08, 0x00))  # 100 Hz, DLPF, +/-500 deg/s, +/-2 g.
 
 
+# Group acceleration and angular velocity from a single sensor read.
 @dataclass(frozen=True)
 class ImuSample:
     ax: float
@@ -23,6 +25,7 @@ class ImuSample:
     gz: float
 
 
+# Convert the signed sensor register values to physical units.
 def decode_sample(payload: bytes) -> ImuSample:
     if len(payload) != 14:
         raise ValueError("MPU6050 sample must be 14 bytes")
@@ -34,7 +37,9 @@ def decode_sample(payload: bytes) -> ImuSample:
                      gy * gyro_scale, gz * gyro_scale)
 
 
+# Access the inertial sensor and maintain the measured gyro bias.
 class MPU6050:
+    # Store bus settings and calibration parameters.
     def __init__(self, device: str = "/dev/i2c-3", address: int = 0x68,
                  accel_bias=(0.0, 0.0, 0.0), accel_scale=(1.0, 1.0, 1.0)) -> None:
         self.device = device
@@ -48,6 +53,7 @@ class MPU6050:
         self.accel_bias = tuple(accel_bias)
         self.accel_scale = tuple(accel_scale)
 
+    # Open the bus and initialize the configured measurement ranges.
     def open(self, *, reuse_configuration: bool = False) -> None:
         import fcntl  # Linux i2c-dev only.
         self._file = open(self.device, "r+b", buffering=0)
@@ -70,15 +76,18 @@ class MPU6050:
             self.close()
             raise
 
+    # Verify the device registers against the expected setup.
     def configuration_matches(self) -> bool:
         return (self._read(0x6B, len(POWER_CONFIG)) == POWER_CONFIG
                 and self._read(0x19, len(SAMPLE_CONFIG)) == SAMPLE_CONFIG)
 
+    # Write one sensor configuration register.
     def _write(self, register: int, value: int) -> None:
         if self._file is None:
             raise RuntimeError("IMU is not open")
         self._file.write(bytes((register, value)))
 
+    # Read a block of sensor registers.
     def _read(self, register: int, size: int) -> bytes:
         if self._file is None:
             raise RuntimeError("IMU is not open")
@@ -88,6 +97,7 @@ class MPU6050:
             raise IOError(f"Incomplete IMU read: {len(payload)}/{size} bytes")
         return payload
 
+    # Decode a fresh measurement and compensate for gyro bias.
     def read(self) -> ImuSample:
         sample = decode_sample(self._read(0x3B, 14))
         return ImuSample(
@@ -97,6 +107,7 @@ class MPU6050:
             sample.gx - self.bias[0], sample.gy - self.bias[1],
             sample.gz - self.bias[2])
 
+    # Estimate the zero-rate offset from stationary samples.
     def calibrate_gyro(self, samples: int = 200, interval_s: float = 0.01) -> None:
         if samples <= 0:
             raise ValueError("samples must be positive")
@@ -109,6 +120,7 @@ class MPU6050:
             time.sleep(interval_s)
         self.bias = tuple(value / samples for value in total)
 
+    # Release the sensor bus.
     def close(self) -> None:
         if self._file is not None:
             self._file.close()

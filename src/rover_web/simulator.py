@@ -1,3 +1,4 @@
+# Provide a virtual rover for exercising the UI without a board connection.
 """Local map and motion simulation for exercising the Web API."""
 
 from __future__ import annotations
@@ -13,7 +14,9 @@ from rover_control import CommandArbiter, Controller, DriveConfig
 from rover_control.control import ZERO
 
 
+# Exercise mapping, motion and task transitions using a virtual grid.
 class Simulation:
+    # Set up the simulated world, robot and initial task state.
     def __init__(self, clock=time.monotonic) -> None:
         config = DriveConfig.load(Path(__file__).resolve().parents[2] / "config.json")
         if config.hardware_enabled:
@@ -54,16 +57,20 @@ class Simulation:
         self.planner = FrontierPlanner(min_frontier_cells=1, min_goal_distance_m=0.13)
         self._log("simulationReady")
 
+    # Convert column and row to a flat array index.
     def _index(self, x: int, y: int) -> int:
         return y * self.width + x
 
+    # Check whether a simulated cell can be traversed.
     def _free(self, x: int, y: int) -> bool:
         return 0 <= x < self.width and 0 <= y < self.height and self.map[self._index(x, y)] == 0
 
+    # Add an event to the simulator history.
     def _log(self, key: str) -> None:
         self.events.insert(0, {"time": datetime.now().strftime("%H:%M"), "key": key})
         del self.events[6:]
 
+    # Find a route through connected free cells.
     def _route(self, target: tuple[float, float]) -> list[tuple[float, float]] | None:
         start = (int(self.x), int(self.y))
         finish = (int(target[0]), int(target[1]))
@@ -86,6 +93,7 @@ class Simulation:
             cell = previous[cell]
         return list(reversed(path))
 
+    # Ask the frontier planner for a target and find a simulated route to it.
     def _frontier(self) -> tuple[tuple[float, float], list[tuple[float, float]]] | None:
         grid = OccupancyGrid(self.width, self.height, 0.1, 0.0, 0.0, tuple(self.map))
         selected = self.planner.select(grid, (self.x * 0.1, self.y * 0.1))
@@ -95,6 +103,7 @@ class Simulation:
         route = self._route(target)
         return (target, route) if route else None
 
+    # Choose the next simulated exploration destination.
     def _next_frontier(self, now: float) -> None:
         selected = self._frontier()
         if selected is None:
@@ -109,6 +118,7 @@ class Simulation:
         self.target, self.path = selected
         self._log("frontierSelected")
 
+    # Handle reaching the selected destination.
     def _arrive(self, now: float) -> None:
         self.path = []
         if self.mode == "explore":
@@ -124,6 +134,7 @@ class Simulation:
             self.target = None
             self._log("targetReached")
 
+    # Advance simulated movement and map discovery with elapsed time.
     def _tick(self, now: float) -> None:
         dt = min(max(now - self.last_tick, 0.0), 0.2)
         self.last_tick = now
@@ -164,6 +175,7 @@ class Simulation:
                 if not self.path:
                     self._arrive(now)
 
+    # Return the virtual map and task state for the page.
     def snapshot(self) -> dict:
         now = self.clock()
         self._tick(now)
@@ -178,6 +190,7 @@ class Simulation:
             "events": self.events,
         }
 
+    # Interpret browser actions and update the simulated task.
     def apply(self, action: str, *, control: str | None = None,
               x: float | None = None, y: float | None = None) -> dict:
         now = self.clock()

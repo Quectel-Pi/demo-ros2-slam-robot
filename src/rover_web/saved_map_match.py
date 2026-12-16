@@ -1,3 +1,4 @@
+# Check the selected map against live laser evidence before autonomous travel.
 """Compare a live laser scan with the static map before allowing movement."""
 
 from collections import Counter
@@ -19,6 +20,7 @@ MAP_MATCH_MESSAGES = {
 }
 
 
+# Project laser endpoints into the selected map and classify the available wall evidence.
 def score_scan(grid, points, transform, *, metrics=None) -> str:
     if transform is None:
         return "checking"
@@ -39,6 +41,7 @@ def score_scan(grid, points, transform, *, metrics=None) -> str:
         x, y = point["x"], point["y"]
         if not 0.25 <= math.hypot(x, y) <= 8.0:
             continue
+        # Count each spatial bin once so a dense cluster of returns cannot dominate the score.
         hit = (math.floor(x / HIT_BIN_M), math.floor(y / HIT_BIN_M))
         if hit in hits:
             continue
@@ -60,6 +63,7 @@ def score_scan(grid, points, transform, *, metrics=None) -> str:
             matches[sector] += 1
 
     matched = sum(matches.values())
+    # Require evidence from several directions. A single long wall can match many different poses.
     sectors = sum(count >= 3 for count in matches.values())
     if metrics is not None:
         metrics.update(robot_cell_free=True, hits=len(hits), matched_hits=matched, matched_sectors=sectors)
@@ -70,10 +74,13 @@ def score_scan(grid, points, transform, *, metrics=None) -> str:
     return "matched" if sectors >= 3 else "insufficient"
 
 
+# Require consecutive distinct scans before accepting a saved map.
 class SavedMapMatch:
+    # Start without a verified map or any matching scans.
     def __init__(self) -> None:
         self.reset()
 
+    # Forget the old verdict when the map or initial pose changes.
     def reset(self) -> None:
         self.grid = None
         self.stamp = 0
@@ -81,12 +88,15 @@ class SavedMapMatch:
         self.consecutive = 0
         self.result = "checking"
 
+    # Return a verdict only for the current grid and recent evidence.
     def status(self, grid, now: float) -> str:
         if grid is not self.grid or now - self.received_at >= MATCH_MAX_AGE_S:
             return "checking"
         return self.result
 
+    # Accumulate consecutive matches and restart the count after a gap.
     def update(self, grid, stamp: int, now: float, result: str) -> None:
+        # A cached scan cannot count twice toward the required sequence of matches.
         if stamp <= self.stamp:
             return
         continuous = grid is self.grid and now - self.received_at < MATCH_MAX_AGE_S

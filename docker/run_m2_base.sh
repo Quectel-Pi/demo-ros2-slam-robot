@@ -1,4 +1,5 @@
 #!/usr/bin/env bash
+# Start the installed image with the board devices and persistent operation directories.
 set -euo pipefail
 
 data_dir=$1

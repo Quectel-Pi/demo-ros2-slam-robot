@@ -1,3 +1,4 @@
+# Provide the launch supervisor with a separate motor stop path.
 """Send a zero-duty stop after the motor bridge exits unexpectedly."""
 
 from __future__ import annotations
@@ -14,6 +15,7 @@ STOP_FRAMES = 4
 STOP_INTERVAL_S = 0.03
 
 
+# Send zero wheel duties through the configured transport during cleanup.
 def stop_motor(config_path) -> bool:
     """Open the configured serial port and write four zero-duty frames.
 
@@ -45,6 +47,7 @@ def stop_motor(config_path) -> bool:
     return True
 
 
+# Load the drive configuration and run the stop helper.
 def main() -> None:
     parser = argparse.ArgumentParser(description="Send a motor stop from the M2 host")
     parser.add_argument("config", type=Path)

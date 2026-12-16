@@ -147,6 +147,8 @@ http://192.168.4.1:8767/
 bash skills/rover-slam-deploy/scripts/fetch.sh --build
 ```
 
+构建以实车镜像 `24cfe56acd65` 为依赖基准。[Dockerfile](Dockerfile) 固定基础镜像摘要和雷达驱动、RF2O 的源码提交。[docker/locks/](docker/locks/) 记录 ARM64 系统包、编译阶段差异及 Python 安装包版本和校验值。前端使用 [package-lock.json](frontend/package-lock.json)。请随源码保留这些文件。若指定版本无法下载或校验失败，构建会停止。依赖版本一致不保证两次导出的镜像文件哈希相同。
+
 构建完成后 `dist/` 会生成镜像、最小运行包及校验文件。
 
 ### AI 一键部署

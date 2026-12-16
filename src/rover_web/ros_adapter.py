@@ -1,3 +1,4 @@
+# Share the state reported by ROS callbacks with planners and Web requests.
 """ROS-independent state and navigation receipts for a future ROS 2 bridge."""
 
 from __future__ import annotations
@@ -12,7 +13,9 @@ from rover_control.battery import BatteryTelemetry
 UNKNOWN_NAV_FAILURE = "Nav2 ended navigation without reporting a specific cause."
 
 
+# Keep a consistent view of sensor data, goals and failures for Web clients.
 class RosStateAdapter:
+    # Initialize the shared state and synchronization used by callbacks.
     def __init__(self) -> None:
         self._lock = Lock()
         self.grid: OccupancyGrid | None = None
@@ -39,6 +42,7 @@ class RosStateAdapter:
         self._goal_failed_ns = 0
         self._nav_warning = None
 
+    # Record a map update and manage the revision seen by clients.
     def update_map(self, grid: OccupancyGrid) -> None:
         with self._lock:
             self.latest_grid = grid
@@ -46,26 +50,31 @@ class RosStateAdapter:
                 self.map_revision += 1
                 self.grid = grid
 
+    # Store map position and heading for display and planning.
     def update_pose(self, x: float, y: float, yaw: float) -> None:
         if not all(math.isfinite(value) for value in (x, y, yaw)):
             raise ValueError("Pose must be finite")
         with self._lock:
             self.pose = {"x": x, "y": y, "yaw": yaw}
 
+    # Remove the last pose when localization can no longer support it.
     def clear_pose(self) -> None:
         with self._lock:
             self.pose = None
 
+    # Replace the scan used by the laser display.
     def update_scan(self, points: list[dict[str, float]]) -> None:
         with self._lock:
             self.scan_points = points
             self.scan_updated_at = time.monotonic()
 
+    # Merge new guard fields and timestamp the observation.
     def update_guard(self, data: dict) -> None:
         with self._lock:
             self.guard = {**self.guard, **data}
             self.guard_updated_at = time.monotonic()
 
+    # Update the laser odometry pose used by the scan view.
     def update_laser_pose(self, x: float, y: float, yaw: float) -> None:
         if not all(math.isfinite(value) for value in (x, y, yaw)):
             return
@@ -78,6 +87,7 @@ class RosStateAdapter:
                 self.laser_trajectory.append(self.laser_pose.copy())
                 self.laser_trajectory = self.laser_trajectory[-500:]
 
+    # Package scan points with optional odometry for the requested view.
     def laser_snapshot(self, *, include_odometry: bool = True) -> dict:
         with self._lock:
             now = time.monotonic()
@@ -93,27 +103,32 @@ class RosStateAdapter:
                 "trajectory": [point.copy() for point in self.laser_trajectory] if moving else [],
             }
 
+    # Update the reported charge fraction when the source provides one.
     def update_battery_fraction(self, fraction: float) -> None:
         if not math.isfinite(fraction) or not 0 <= fraction <= 1:
             raise ValueError("Battery fraction must be within 0..1")
         with self._lock:
             self.battery_percent = fraction * 100
 
+    # Record measured battery voltage and sample age.
     def update_battery_voltage(self, voltage_v: float, age_s: float = 0.0) -> None:
         with self._lock:
             self.battery_percent = None
             self.battery.update(voltage_v, age_s)
 
+    # Mark a received battery reading invalid.
     def invalidate_battery(self, age_s: float = 0.0) -> None:
         with self._lock:
             self.battery_percent = None
             self.battery.invalidate(age_s)
 
+    # Clear battery telemetry when the source is lost.
     def clear_battery(self) -> None:
         with self._lock:
             self.battery_percent = None
             self.battery.clear()
 
+    # Register a pending destination and allocate its goal identifier.
     def request_navigation(self, x: float, y: float) -> int:
         if not all(math.isfinite(value) for value in (x, y)):
             raise ValueError("Goal must be finite")
@@ -135,6 +150,7 @@ class RosStateAdapter:
             self._goal_failed_ns = 0
             return goal_id
 
+    # Record whether Nav2 accepted the matching request.
     def goal_response(self, goal_id: int, accepted: bool, reason="Nav2 rejected the navigation goal.") -> None:
         with self._lock:
             self._require_goal(goal_id, ("requested", "cancel_requested"))
@@ -145,6 +161,7 @@ class RosStateAdapter:
             elif self.navigation["status"] == "requested":
                 self.navigation["status"] = "accepted"
 
+    # Update remaining distance for the corresponding active goal.
     def goal_feedback(self, goal_id: int, distance_remaining_m: float) -> None:
         if not math.isfinite(distance_remaining_m) or distance_remaining_m < 0:
             raise ValueError("Remaining distance must be nonnegative and finite")
@@ -153,6 +170,7 @@ class RosStateAdapter:
             self.navigation["status"] = "executing"
             self.navigation["distance_remaining_m"] = distance_remaining_m
 
+    # Mark the current goal as cancelling and return its identifier.
     def request_cancel(self) -> int:
         with self._lock:
             if self.navigation["status"] not in ("requested", "accepted", "executing"):
@@ -160,6 +178,7 @@ class RosStateAdapter:
             self.navigation["status"] = "cancel_requested"
             return self.navigation["goal_id"]
 
+    # Apply the final action result and retain failure information.
     def goal_result(self, goal_id: int, status: str, reason: str | None = None) -> None:
         if status not in ("succeeded", "failed", "cancelled"):
             raise ValueError("Unknown navigation result")
@@ -180,6 +199,7 @@ class RosStateAdapter:
             self.navigation["status"] = status
             self.navigation["distance_remaining_m"] = None
 
+    # Associate a timestamped navigation warning with relevant evidence.
     def navigation_warning(self, stamp_ns: int, reason: str, evidence: str) -> None:
         with self._lock:
             if stamp_ns < self._goal_started_ns:
@@ -200,18 +220,21 @@ class RosStateAdapter:
                 self._nav_warning = (stamp_ns, reason, evidence)
                 self.navigation_failure.update(reason=reason, evidence=evidence)
 
+    # Record a rejected destination without confusing it with a newer request.
     def reject_navigation(self, reason: str, *, previous_goal_id, target=None) -> None:
         with self._lock:
             if (self.navigation["goal_id"] == previous_goal_id
                     and self.navigation["status"] not in ("requested", "accepted", "executing", "cancel_requested")):
                 self._record_failure(reason, None, target)
 
+    # Record why a particular navigation goal was interrupted.
     def interrupt_navigation(self, goal_id: int, reason: str, evidence: str | None = None) -> None:
         with self._lock:
             if (goal_id == self.navigation["goal_id"]
                     and self.navigation["status"] in ("requested", "accepted", "executing")):
                 self._record_failure(reason, goal_id, self.navigation["target"], evidence)
 
+    # Preserve a session-level failure and its supporting details.
     def interrupt_operation(self, reason: str, evidence: str | None = None) -> None:
         with self._lock:
             if self.navigation["status"] in ("requested", "accepted", "executing"):
@@ -219,6 +242,7 @@ class RosStateAdapter:
             elif self.navigation["status"] != "cancel_requested":
                 self._record_failure(reason, None, None, evidence)
 
+    # Create a failure record and notify the configured recorder.
     def _record_failure(self, reason, goal_id, target, evidence=None) -> None:
         if goal_id is not None and self.navigation_failure and self.navigation_failure["goal_id"] == goal_id:
             return
@@ -228,20 +252,24 @@ class RosStateAdapter:
         if self.failure_recorder is not None:
             self.failure_recorder(failure)
 
+    # Guard state transitions against late callbacks and unexpected goal phases.
     def _require_goal(self, goal_id: int, statuses: tuple[str, ...]) -> None:
         if goal_id != self.navigation["goal_id"] or self.navigation["status"] not in statuses:
             raise ValueError("Stale or unexpected navigation receipt")
 
+    # Read map, robot position and navigation state under one lock.
     def planning_state(self, *, latest_map: bool = False) -> tuple[OccupancyGrid | None, tuple[float, float] | None,
                                       dict]:
         with self._lock:
             point = None if self.pose is None else (self.pose["x"], self.pose["y"])
             return self.latest_grid if latest_map else self.grid, point, self.navigation.copy()
 
+    # Return the current map coordinates and heading when known.
     def robot_pose(self) -> tuple[float, float, float] | None:
         with self._lock:
             return None if self.pose is None else (self.pose["x"], self.pose["y"], self.pose["yaw"])
 
+    # Prepare a consistent browser snapshot and optionally attach the full grid.
     def snapshot(self, *, include_map: bool = True) -> dict:
         with self._lock:
             grid = self.grid

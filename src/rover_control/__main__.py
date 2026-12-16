@@ -1,3 +1,4 @@
+# Inspect the output of the same wheel mixer used by the motor bridge.
 """Offline command preview. This entry point never opens the motor serial port."""
 
 import argparse
@@ -8,6 +9,7 @@ from .control import Controller, DriveConfig
 from .transport import DryRunTransport
 
 
+# Preview the wheel duties for a body velocity without opening the serial port.
 def main() -> None:
     parser = argparse.ArgumentParser(description="Preview a body velocity command")
     parser.add_argument("--config", required=True)

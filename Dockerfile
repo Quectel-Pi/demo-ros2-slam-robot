@@ -1,4 +1,5 @@
-FROM --platform=$BUILDPLATFORM node:22-bookworm-slim AS operator-web
+# Build the Vue bundle on the host architecture and assemble the ROS runtime for the target board.
+FROM --platform=$BUILDPLATFORM node:22-bookworm-slim@sha256:be979e5523c76fa4d5ca4ebd3099078f220aa47ec39c48ad5b5df9314debd6eb AS operator-web
 WORKDIR /build/frontend
 COPY frontend/package*.json ./
 RUN npm ci --no-audit --no-fund
@@ -11,32 +12,11 @@ ENV DEBIAN_FRONTEND=noninteractive
 
 RUN test "$(dpkg --print-architecture)" = arm64
 
-RUN apt-get update && apt-get install -y --no-install-recommends \
-        python3-pip \
-        ros-humble-nav2-amcl \
-        ros-humble-nav2-behaviors \
-        ros-humble-nav2-bt-navigator \
-        ros-humble-nav2-controller \
-        ros-humble-nav2-dwb-controller \
-        ros-humble-nav2-lifecycle-manager \
-        ros-humble-nav2-map-server \
-        ros-humble-nav2-navfn-planner \
-        ros-humble-nav2-planner \
-        ros-humble-nav2-velocity-smoother \
-        ros-humble-robot-localization \
-        ros-humble-slam-toolbox \
-        ros-humble-usb-cam \
-    && rm -rf /var/lib/apt/lists/*
+RUN --mount=type=bind,source=docker/locks,target=/locks python3 /locks/install.py runtime
 
 FROM runtime-base AS ros-builder
 
-RUN apt-get update && apt-get install -y --no-install-recommends \
-        build-essential \
-        git \
-        libboost-dev \
-        libeigen3-dev \
-        ros-humble-eigen3-cmake-module \
-    && rm -rf /var/lib/apt/lists/*
+RUN --mount=type=bind,source=docker/locks,target=/locks python3 /locks/install.py builder
 
 WORKDIR /opt/rover_ws/src
 
@@ -56,10 +36,14 @@ RUN . /opt/ros/humble/setup.sh \
 
 FROM runtime-base AS application
 WORKDIR /opt/demo-ros2-slam-robot
+# Bootstrap pip from the same hashed wheels before installing the remaining ARM64 dependencies.
+RUN --mount=type=bind,source=docker/locks/python.lock,target=/python.lock \
+    grep -E '^(pip|packaging|setuptools)==' /python.lock > /tmp/bootstrap.lock \
+    && python3 -m pip install --no-cache-dir --only-binary=:all: --require-hashes --no-deps -r /tmp/bootstrap.lock \
+    && python3 -m pip install --no-cache-dir --only-binary=:all: --require-hashes --no-deps -r /python.lock
 COPY pyproject.toml ./
 COPY src/ src/
-RUN python3 -m pip install --no-cache-dir --upgrade "pip>=24" "setuptools>=68,<80" "packaging>=24" \
-    && python3 -m pip install --no-cache-dir --no-build-isolation -e ".[hardware,web]" \
+RUN --network=none python3 -m pip install --no-index --no-build-isolation -e ".[hardware,web]" \
     && python3 -m compileall -b -q src \
     && find src -name '*.py' -delete
 

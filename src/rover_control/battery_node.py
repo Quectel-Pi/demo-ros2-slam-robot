@@ -1,3 +1,4 @@
+# Read telemetry separately when the drive process does not own the board connection.
 """Opt-in, receive-only board monitor; never writes motor or setup packets."""
 
 import argparse
@@ -8,7 +9,9 @@ from .control import DriveConfig
 from .transport import SerialTelemetryReader
 
 
+# Adapt board voltage telemetry to ROS battery messages.
 class BatteryPublisher:
+    # Connect the telemetry source to a publisher and periodic polling callback.
     def __init__(self, node, telemetry: BatteryTelemetry) -> None:
         from sensor_msgs.msg import BatteryState
         from rclpy.qos import qos_profile_sensor_data
@@ -20,6 +23,7 @@ class BatteryPublisher:
         self.publisher = node.create_publisher(BatteryState, "/battery_state", qos_profile_sensor_data)
         self.timer = node.create_timer(0.5, self.publish)
 
+    # Poll the board and publish the current battery reading.
     def publish(self) -> None:
         state = self.telemetry.snapshot()
         message = self._message_type()
@@ -43,6 +47,7 @@ class BatteryPublisher:
                 self.node.get_logger().warning(f"Battery telemetry {self._status}")
 
 
+# Run the receive-only monitor and release its resources on exit.
 def main() -> None:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--config", required=True, help="Board serial settings in config.json")

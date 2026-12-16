@@ -1,3 +1,4 @@
+// Connect the phone test panels to scenario controls, status updates and camera preview.
 const $ = (id) => document.getElementById(id);
 const MOTION_SCENARIOS = new Set(['box_stop', 'person_entry', 'auto_detour', 'long_mapping']);
 const SCENARIO_HINTS = {
@@ -45,6 +46,7 @@ let cameraActive = false;
 let cameraGeneration = null;
 let mapView = null;
 
+// Append a diagnostic message to the phone test log.
 function log(message) {
   const row = document.createElement('div');
   row.textContent = `${new Date().toLocaleTimeString()}  ${message}`;
@@ -52,6 +54,7 @@ function log(message) {
   while (logElement.children.length > 120) logElement.lastChild.remove();
 }
 
+// Read a JSON response and surface HTTP errors.
 async function fetchJson(path, options = {}) {
   const response = await fetch(path, { cache: 'no-store', ...options });
   if (!response.ok) {
@@ -65,6 +68,7 @@ async function fetchJson(path, options = {}) {
   return response.json();
 }
 
+// Send a test action with a JSON body.
 function postJson(path, payload = {}) {
   return fetchJson(path, {
     method: 'POST',
@@ -75,6 +79,7 @@ function postJson(path, payload = {}) {
 
 let lastGuardState = null;
 
+// Display the latest obstacle guard information.
 function setGuard(data) {
   const state = data.available ? data.state : 'UNAVAILABLE';
   const previous = lastGuardState;
@@ -116,6 +121,7 @@ function setGuard(data) {
   }
 }
 
+// Present the outcome of a completed test.
 function showResult(result) {
   if (!result) return;
   const status = String(result.status || '').toUpperCase();
@@ -135,6 +141,7 @@ function showResult(result) {
   lastResult.textContent = JSON.stringify(result, null, 2);
 }
 
+// Update scenario readiness and release controls.
 function updateArmPanel(data) {
   if (data.pending && !data.run) {
     armPanel.hidden = false;
@@ -151,6 +158,7 @@ function updateArmPanel(data) {
   }
 }
 
+// Show progress for the current scenario.
 function updateRunPanel(data) {
   if (data.run) {
     runPanel.hidden = false;
@@ -167,6 +175,7 @@ function updateRunPanel(data) {
   }
 }
 
+// Read test state and refresh the related panels.
 async function refreshStatus() {
   try {
     const data = await fetchJson('/api/test/status');
@@ -197,6 +206,7 @@ async function refreshStatus() {
   }
 }
 
+// Draw the map and test position overlays.
 function drawMap() {
   const rect = mapCanvas.getBoundingClientRect();
   const dpr = window.devicePixelRatio || 1;
@@ -248,6 +258,7 @@ function drawMap() {
   mapContext.stroke();
 }
 
+// Fetch the latest robot snapshot for the test display.
 async function refreshRobotState() {
   try {
     currentRobotState = await fetchJson('/api/robot/state');
@@ -269,6 +280,7 @@ async function refreshRobotState() {
   }
 }
 
+// Update the camera element when the active stream changes.
 function setCameraActive(active, generation = null) {
   if (active === cameraActive && (!active || generation === cameraGeneration)) return;
   cameraActive = active;
@@ -279,6 +291,7 @@ function setCameraActive(active, generation = null) {
   else cameraImage.removeAttribute('src');
 }
 
+// Check camera availability and refresh the preview.
 async function refreshCamera() {
   try {
     const status = await fetchJson('/api/robot/camera/status');

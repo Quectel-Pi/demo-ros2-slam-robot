@@ -1,3 +1,4 @@
+# Connect bounded corridor trials to live path, pose and scan observations.
 """Check Nav2 paths and smoothed commands for bounded exploration."""
 
 from array import array
@@ -24,7 +25,9 @@ TRIAL_YAW_RADPS = 0.30
 PATH_TOLERANCE_M = 0.02
 
 
+# Authorize bounded exploration using paths, observations and the current pose.
 class CorridorGate(Node):
+    # Connect corridor policy to map, route, velocity and odometry topics.
     def __init__(self, bounds: CorridorBounds, supervisor: CorridorRelease | None = None,
                  *, goal_accepted=None, min_stationary_s: float = 0.0,
                  live_trial: bool = False, keepout_filter: bool = False) -> None:
@@ -64,6 +67,7 @@ class CorridorGate(Node):
             self.mask_info.publish(info)
         self.create_timer(0.05, self.publish_checked)
 
+    # Cache the occupancy grid for corridor checks.
     def on_map(self, grid: OccupancyGrid) -> None:
         meta = grid.info
         origin = meta.origin.position
@@ -88,16 +92,20 @@ class CorridorGate(Node):
         self.mask.publish(mask)
         self.mask_geometry = geometry
 
+    # Keep the global route and its reference frame for bounds checks.
     def on_global_path(self, path: Path) -> None:
         self.global_path = path
 
+    # Track the short path the controller currently intends to follow.
     def on_local_path(self, path: Path) -> None:
         self.local_path = path
 
+    # Store the latest requested velocity for the next gate check.
     def on_command(self, command: Twist) -> None:
         self.command = command
         self.command_at = self.get_clock().now()
 
+    # Track how long the rover has remained still from odometry samples.
     def on_odometry(self, odometry: Odometry) -> None:
         now, stamp = self.get_clock().now(), Time.from_msg(odometry.header.stamp)
         velocity = odometry.twist.twist
@@ -112,9 +120,11 @@ class CorridorGate(Node):
             self.still_since = time.monotonic()
         self.odom_at = stamp
 
+    # Return the start of the stationary interval only while odometry is fresh.
     def stationary_since(self):
         return self.still_since if self.fresh(self.get_clock().now(), self.odom_at, 0.35) else None
 
+    # Publish the requested motion only when the gate permits it.
     def publish_checked(self) -> None:
         command = self.command
         permitted = command is not None and self.permits(command)
@@ -130,6 +140,7 @@ class CorridorGate(Node):
             command = capped
         self.output.publish(command if permitted else Twist())
 
+    # Locate the rover in the map and reject poses outside the corridor.
     def base_pose(self, now):
         try:
             transform = self.tf_buffer.lookup_transform("map", "base_link", Time())
@@ -140,6 +151,7 @@ class CorridorGate(Node):
         position = transform.transform.translation
         return (position.x, position.y) if self.bounds.contains_center((position.x, position.y)) else None
 
+    # Check current position and projected travel against the permitted area.
     def permits(self, command: Twist) -> bool:
         now = self.get_clock().now()
         values = (command.linear.x, command.linear.y, command.angular.z)
@@ -152,15 +164,18 @@ class CorridorGate(Node):
         return position is not None and self.bounds.contains_center(
             position, travel_m=0.5 * math.hypot(*values[:2]))
 
+    # Compare a ROS timestamp with the allowed age for this input.
     @staticmethod
     def fresh(now: Time, stamp: Time | None, limit_s: float) -> bool:
         return stamp is not None and stamp.nanoseconds > 0 and (
             0 <= now.nanoseconds - stamp.nanoseconds <= limit_s * 1e9)
 
+    # Transform the route to the map before checking its clearance.
     def path_inside(self, path: Path | None, frame: str, now: Time, limit_s: float) -> bool:
         return self.bounds.contains_path(self.map_path(path, frame, now, limit_s),
                                          tolerance_m=PATH_TOLERANCE_M)
 
+    # Resolve a recent path into map coordinates when the transform is available.
     def map_path(self, path: Path | None, frame: str, now: Time, limit_s: float):
         if (path is None or path.header.frame_id != frame
                 or not self.fresh(now, Time.from_msg(path.header.stamp), limit_s)
@@ -176,6 +191,7 @@ class CorridorGate(Node):
             return None
         return self.project_points(transform, points)
 
+    # Apply a planar rigid transform to a sequence of points.
     @staticmethod
     def project_points(transform, points):
         offset, rotation = transform.transform.translation, transform.transform.rotation
@@ -186,6 +202,7 @@ class CorridorGate(Node):
             (offset.x + cosine * x - sine * y, offset.y + sine * x + cosine * y)
             for x, y in points)
 
+    # Obtain scan evidence in the map frame for the gate.
     def scan_in_map(self, now):
         for scan in reversed(self.scans):
             observation = self.scan_observation(scan, now)
@@ -194,6 +211,7 @@ class CorridorGate(Node):
                 return bool(front), points
         return None
 
+    # Combine laser endpoints, sensor origin and forward evidence for one scan.
     def scan_observation(self, scan, now):
         stamp = Time.from_msg(scan.header.stamp)
         if (not self.fresh(now, stamp, 0.35) or
@@ -221,6 +239,7 @@ class CorridorGate(Node):
         origin = to_map.transform.translation
         return map_points, (origin.x, origin.y), front
 
+    # Build a visibility test from the available scan observations.
     def opening_observer(self, grid):
         if grid is None:
             return None
@@ -249,6 +268,7 @@ class CorridorGate(Node):
                                           for origin, points in observations)
         return None
 
+    # Check whether rays cover the strips needed to observe an opening.
     def opening_visible(self, target, origin, points) -> bool:
         dx, dy = target[0] - origin[0], target[1] - origin[1]
         distance = math.hypot(dx, dy)
@@ -267,6 +287,7 @@ class CorridorGate(Node):
                 strips.add(-1 if across < -edge else 1 if across > edge else 0)
         return len(strips) == 3
 
+    # Feed current observations into the release policy and return its decision.
     def observe_safety(self) -> bool:
         now = self.get_clock().now()
         position = self.base_pose(now)

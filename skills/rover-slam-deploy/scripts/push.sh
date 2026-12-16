@@ -1,4 +1,5 @@
 #!/usr/bin/env bash
+# Transfer release artifacts over SSH and SCP and invoke the board deployment workflow.
 set -euo pipefail
 here=$(cd "$(dirname "$0")" && pwd)
 if [[ -f $here/sources.env ]]; then source "$here/sources.env"; fi

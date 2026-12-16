@@ -1,3 +1,4 @@
+# Manage phone-driven test scenarios independently of normal navigation sessions.
 """ROS-side driver for the phone test page: scenarios, records, and map saving."""
 
 from __future__ import annotations
@@ -68,6 +69,7 @@ DETOUR_PROGRESS_M = 0.05
 DETOUR_SUPERVISION_S = 10.0
 
 
+# Track the best remaining distance and flag a detour that stops making progress.
 def detour_progress_update(best_distance: float, last_progress_at: float,
                            current_distance: float, now: float,
                            progress_m: float = DETOUR_PROGRESS_M,
@@ -78,15 +80,18 @@ def detour_progress_update(best_distance: float, last_progress_at: float,
     return best_distance, last_progress_at, now - last_progress_at >= timeout_s
 
 
+# Format the current time for a test record.
 def _iso_now() -> str:
     return datetime.now().isoformat(timespec="seconds")
 
 
+# Extract the planar heading from a quaternion.
 def _yaw_of(quaternion) -> float:
     return math.atan2(2 * (quaternion.w * quaternion.z + quaternion.x * quaternion.y),
                       1 - 2 * (quaternion.y * quaternion.y + quaternion.z * quaternion.z))
 
 
+# Find the closest obstacle represented in the local costmap.
 def nearest_local_obstacle(costmap, position):
     metadata = costmap.metadata
     origin = metadata.origin.position
@@ -97,9 +102,11 @@ def nearest_local_obstacle(costmap, position):
                 for i, value in enumerate(costmap.data) if value == 254), default=None)
 
 
+# Coordinate supervised phone test scenarios and collect evidence for each run.
 class RosTestController:
     """Scenarios run on the ROS executor; HTTP calls only arm, release, or stop."""
 
+    # Connect test inputs, service clients and periodic scenario checks.
     def __init__(self, node, runs_root=None) -> None:
         from geometry_msgs.msg import Twist
         from nav2_msgs.action import NavigateToPose
@@ -145,7 +152,9 @@ class RosTestController:
         self.reset_client = node.create_client(Trigger, "/motor/reset_emergency_stop")
         self.nav_client = ActionClient(node, NavigateToPose, "navigate_to_pose")
 
+        # Build a receipt-time callback for one monitored topic.
         def note(topic):
+            # Remember when this topic last delivered a message.
             def callback(_message):
                 self.topic_seen[topic] = time.monotonic()
             return callback
@@ -172,6 +181,7 @@ class RosTestController:
 
     # ------------------------------------------------------------------ HTTP
 
+    # Summarize test readiness, current telemetry and the latest result.
     def status(self) -> dict:
         now = time.monotonic()
         with self._lock:
@@ -211,6 +221,7 @@ class RosTestController:
                 ],
             }
 
+    # Check prerequisites before a scenario can be armed.
     def precheck(self) -> dict:
         now = time.monotonic()
         with self._lock:
@@ -220,6 +231,7 @@ class RosTestController:
             self._start_run_locked("precheck", release_ack=False, now=now)
             return self._run_status_locked(self.run, now)
 
+    # Prepare the requested scenario for explicit release.
     def arm(self, scenario: str, countdown_s: float) -> dict:
         if scenario not in SCENARIOS:
             raise ValueError(f"Unknown scenario: {scenario}")
@@ -245,6 +257,7 @@ class RosTestController:
                 "after the operator unplugs the network cable")
             return self.status()
 
+    # Process the operator's release for the armed scenario.
     def release(self) -> dict:
         now = time.monotonic()
         with self._lock:
@@ -267,6 +280,7 @@ class RosTestController:
                 f"Operator released {scenario}; starting the scenario")
             return self._run_status_locked(self.run, now)
 
+    # End the current test and withdraw its motion request.
     def stop(self) -> dict:
         with self._lock:
             if self.run is None:
@@ -284,6 +298,7 @@ class RosTestController:
                     self._write_result_locked(result)
         return result
 
+    # Request a latched stop and end test motion.
     def estop(self) -> dict:
         response = self._call_trigger(self.estop_client)
         with self._lock:
@@ -296,10 +311,12 @@ class RosTestController:
         self.node.get_logger().error("Emergency stop requested from the test page")
         return {"service": response, "result": result}
 
+    # Request a reset through the motor bridge service.
     def reset_estop(self) -> dict:
         response = self._call_trigger(self.reset_client)
         return {"service": response}
 
+    # Save a map for the test record and report its location.
     def save_map(self, directory=None) -> dict:
         with self._lock:
             run = self.run
@@ -316,12 +333,14 @@ class RosTestController:
             f"{result.get('files') or directory}")
         return result
 
+    # List recorded test outcomes for the phone page.
     def recent_runs(self) -> list[dict]:
         with self._lock:
             return list(reversed(self.completed[-20:]))
 
     # ------------------------------------------------------------- scenarios
 
+    # Advance the active scenario under the controller lock.
     def tick(self) -> None:
         now = time.monotonic()
         self._update_pose()
@@ -347,6 +366,7 @@ class RosTestController:
             else:
                 self._tick_goal_scenario_locked(run, now, elapsed)
 
+    # Recheck readiness and waiting limits during the preflight phase.
     def _tick_precheck_locked(self, run, now, elapsed) -> None:
         missing = [topic for topic, timeout in PRECHECK_TOPICS.items()
                    if now - self.topic_seen.get(topic, 0.0) > timeout]
@@ -364,6 +384,7 @@ class RosTestController:
         elif elapsed >= 12.0:
             self._finish_locked("fail", "missing: " + ", ".join(missing), now)
 
+    # Collect conditions that prevent starting in the current area.
     def _start_area_blockers_locked(self, now) -> list[str]:
         blockers = []
         if now - self.guard_seen_at > PRECHECK_TOPICS["/forward_stop_guard/status"]:
@@ -383,6 +404,7 @@ class RosTestController:
                                 f"(need {MIN_TEST_START_CLEARANCE_M:.2f} m for this test)")
         return blockers
 
+    # Evaluate goal progress, guard behavior and scenario time limits.
     def _tick_goal_scenario_locked(self, run, now, elapsed) -> None:
         scenario = run["scenario"]
         timeout = SCENARIOS[scenario]["timeout_s"]
@@ -489,6 +511,7 @@ class RosTestController:
         if timeout is not None and elapsed >= timeout:
             self._finish_locked("fail", f"timeout after {timeout:.0f} s", now)
 
+    # Submit the test destination and register asynchronous result handling.
     def _send_goal_locked(self, run, now) -> None:
         goal = self._goal_cls.Goal()
         goal.pose.header.frame_id = "map"
@@ -507,6 +530,7 @@ class RosTestController:
         future = self.nav_client.send_goal_async(goal)
         future.add_done_callback(lambda response: self._on_goal_response(run, response))
 
+    # Handle acceptance or rejection of a test goal.
     def _on_goal_response(self, run, future) -> None:
         try:
             handle = future.result()
@@ -533,6 +557,7 @@ class RosTestController:
                 self._cancel_nav_locked()
         handle.get_result_async().add_done_callback(lambda result: self._on_goal_result(run, result))
 
+    # Feed the final Nav2 outcome back into the active scenario.
     def _on_goal_result(self, run, future) -> None:
         from action_msgs.msg import GoalStatus
         try:
@@ -553,6 +578,7 @@ class RosTestController:
 
     # --------------------------------------------------------------- helpers
 
+    # Refresh the vehicle pose used to measure travel.
     def _update_pose(self) -> None:
         from rclpy.time import Time
         from tf2_ros import TransformException
@@ -566,6 +592,7 @@ class RosTestController:
             self.pose = (translation.x, translation.y, yaw)
             self.pose_seen_at = time.monotonic()
 
+    # Record guard transitions for the obstacle scenario.
     def _on_guard(self, message) -> None:
         try:
             data = json.loads(message.data)
@@ -576,6 +603,7 @@ class RosTestController:
             self.guard_seen_at = time.monotonic()
             self.topic_seen["/forward_stop_guard/status"] = self.guard_seen_at
 
+    # Store the latest odometry for motion checks.
     def _on_odometry(self, message) -> None:
         if message.header.frame_id == "odom":
             position = message.pose.pose.position
@@ -583,15 +611,18 @@ class RosTestController:
                 self.odom_position = (position.x, position.y)
                 self.topic_seen["/odometry/filtered"] = time.monotonic()
 
+    # Update the local obstacle evidence from the costmap.
     def _on_local_costmap(self, message) -> None:
         if message.header.frame_id == "odom":
             with self._lock:
                 self.local_costmap = message
                 self.topic_seen["/local_costmap/costmap_raw"] = time.monotonic()
 
+    # Track the velocity requested by the navigation controller.
     def _on_nav_cmd(self, message) -> None:
         self.nav_cmd = (message.linear.x, message.linear.y, message.angular.z)
 
+    # Track the velocity after smoothing.
     def _on_smoothed_nav_cmd(self, message) -> None:
         with self._lock:
             if (self.run is not None and self.run is self.nav_run
@@ -599,17 +630,21 @@ class RosTestController:
                     and time.monotonic() - self.last_status_at <= PAGE_HEARTBEAT_TIMEOUT_S):
                 self.cmd_publisher.publish(message)
 
+    # Track the command leaving the safety guard.
     def _on_safe_cmd(self, message) -> None:
         self.safe_cmd = (message.linear.x, message.linear.y, message.angular.z)
 
+    # Publish the scenario's requested forward speed.
     def _publish_drive_locked(self, speed: float) -> None:
         command = self._twist_cls()
         command.linear.x = speed
         self.cmd_publisher.publish(command)
 
+    # Request zero motion at a scenario boundary.
     def _publish_zero_locked(self) -> None:
         self.cmd_publisher.publish(self._twist_cls())
 
+    # Create the run record and initialize scenario timing and references.
     def _start_run_locked(self, scenario: str, *, release_ack: bool, now: float):
         directory = self._new_run_dir(scenario)
         events = (directory / "events.jsonl").open("a", encoding="utf-8", buffering=1)
@@ -651,6 +686,7 @@ class RosTestController:
         })
         return run
 
+    # Terminate the scenario and preserve its outcome.
     def _finish_locked(self, status: str, reason: str, now: float,
                        extra=None) -> dict:
         run = self.run
@@ -696,11 +732,13 @@ class RosTestController:
             f"Test {result['scenario']} finished: {status} ({reason}); {result['directory']}")
         return result
 
+    # Persist the result and supporting measurements for later inspection.
     def _write_result_locked(self, result: dict) -> None:
         directory = Path(result["directory"])
         (directory / "result.json").write_text(
             json.dumps(result, indent=2, ensure_ascii=False) + "\n", encoding="utf-8")
 
+    # Request cancellation of the outstanding test goal.
     def _cancel_nav_locked(self) -> None:
         handle = self.nav_handle
         if handle is not None:
@@ -709,12 +747,14 @@ class RosTestController:
             except Exception:
                 pass
 
+    # Measure displacement from the recorded detour start.
     def _detour_travel_locked(self, run) -> float:
         if run.get("detour_pose") is None or self.pose is None:
             return 0.0
         return math.hypot(self.pose[0] - run["detour_pose"][0],
                           self.pose[1] - run["detour_pose"][1])
 
+    # Measure travel relative to the start of the run.
     def _travel_locked(self, run) -> float:
         if run.get("start_pose") is None:
             if self.pose is not None:
@@ -725,6 +765,7 @@ class RosTestController:
         return math.hypot(self.pose[0] - run["start_pose"][0],
                           self.pose[1] - run["start_pose"][1])
 
+    # Collect the current measurements for the test record.
     def _telemetry_locked(self, run, now: float, elapsed: float) -> None:
         if now - run["last_telemetry_at"] < 0.5:
             return
@@ -741,6 +782,7 @@ class RosTestController:
         }
         run["telemetry"].write(json.dumps(row) + "\n")
 
+    # Append a timestamped event to the run history.
     def _event_locked(self, run, event: str, detail=None) -> None:
         row = {
             "t": round(time.monotonic() - run["started_monotonic"], 3),
@@ -751,6 +793,7 @@ class RosTestController:
             row["detail"] = detail
         run["events"].write(json.dumps(row) + "\n")
 
+    # Build the active run summary for display.
     def _run_status_locked(self, run, now: float) -> dict:
         return {
             "scenario": run["scenario"],
@@ -766,6 +809,7 @@ class RosTestController:
             "directory": str(run["dir"]),
         }
 
+    # Allocate a distinct output directory for a new test.
     def _new_run_dir(self, scenario: str) -> Path:
         root = self._run_root()
         stamp = datetime.now().strftime("%Y%m%d_%H%M%S")
@@ -777,6 +821,7 @@ class RosTestController:
         candidate.mkdir(parents=True)
         return candidate
 
+    # Resolve the parent folder for recorded runs.
     def _run_root(self) -> Path:
         try:
             self._root.mkdir(parents=True, exist_ok=True)
@@ -787,6 +832,7 @@ class RosTestController:
             self._root = fallback
             return fallback
 
+    # Invoke a ROS trigger service and report its result.
     def _call_trigger(self, client) -> dict:
         from std_srvs.srv import Trigger
         if not client.service_is_ready():

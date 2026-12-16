@@ -1,4 +1,5 @@
 <script setup lang="ts">
+// Coordinate the operator screen, session lifecycle, map actions and camera preview.
 import { Activity, ArrowDown, ArrowLeft, ArrowRight, ArrowUp, Bot, Camera, ChevronRight, CircleStop,
   ClipboardList, Compass, Crosshair, Flag, Gamepad2, Layers, Map as MapIcon, Maximize, RotateCcw, RotateCw,
   Save, Settings2, Signal, VideoOff } from 'lucide-vue-next'
@@ -26,6 +27,7 @@ type OperationSession = {
   map_mode?: 'live' | 'known' | null
   idle_timeout_s?: number
 }
+// Restore the selected page from browser navigation.
 const readTab = () => tabs.find((tab) => '#' + tab.id === location.hash)?.id ?? 'map'
 const tab = ref<Tab>(readTab())
 const picking = ref<'goal' | 'pose' | 'resume' | null>(null)
@@ -39,20 +41,25 @@ const useFrames = ref(landscape.matches)
 const visible = ref(!document.hidden)
 const frameNumber = ref(0)
 let cameraTimer: number
+// Switch camera delivery mode when the viewport changes.
 function onOrientation() { useFrames.value = landscape.matches }
 
+// Request a distinct JPEG and start a timeout for this frame.
 function nextFrame() {
   clearTimeout(cameraTimer)
   frameNumber.value++
   cameraTimer = window.setTimeout(cameraError, 2000)
 }
 
+// Schedule another still image only after successful loading.
 function cameraLoaded() {
   if (!useFrames.value) return
   clearTimeout(cameraTimer)
+  // Request the next JPEG only after the previous image loads to avoid a backlog.
   cameraTimer = window.setTimeout(nextFrame, 125)
 }
 
+// Handle a missing camera frame and update preview availability.
 function cameraError() {
   clearTimeout(cameraTimer)
   cameraFailed.value = true
@@ -112,6 +119,7 @@ const sessionNote = computed(() => {
   }
 })
 const remaining = computed(() => session.value?.idle_remaining_s ?? null)
+// Convert elapsed seconds into a readable duration.
 function formatDuration(seconds: number) {
   return Math.floor(seconds / 60) + ':' + String(seconds % 60).padStart(2, '0')
 }
@@ -181,6 +189,7 @@ const manualReady = computed(() => online.value && caps.value.manual && status.v
   && sessionControlsReady.value && !estopped.value && !explorationActive.value && !navigationActive.value)
 const obstacleTestReady = computed(() => !caps.value.forward_test_goal_m
   || (guard.value?.available && guard.value.state === 'HOLD' && (guard.value.nearest_m ?? 0) >= .30))
+// Use backend readiness as well as page state. The server checks again when the goal arrives.
 const canStart = computed(() => online.value && status.value?.autonomy_ready
   && sessionControlsReady.value && !navigationActive.value && !explorationActive.value && !pending.value)
 const motionBusy = computed(() => navigationActive.value || explorationActive.value || held.value !== null
@@ -264,10 +273,12 @@ const corridorLabel = computed(() => {
   }
 })
 
+// Turn a backend status or error into a localized message.
 function friendly(value?: string | null) {
   return t(value ? value[0].toUpperCase() + value.slice(1).replaceAll('_', ' ') : 'Idle')
 }
 
+// Change the active panel and update browser navigation.
 function selectTab(value: Tab) {
   releaseDrive()
   tab.value = value
@@ -275,13 +286,16 @@ function selectTab(value: Tab) {
   if (location.hash !== '#' + value) location.hash = value
 }
 
+// Follow browser back and forward navigation between panels.
 function onHash() { tab.value = readTab() }
+// Release held controls when the page becomes hidden.
 function onHidden() {
   if (document.hidden) releaseDrive()
   visible.value = !document.hidden
   watchCamera(tab.value === 'camera' && !document.hidden)
 }
 
+// Hide the header when scrolling down and restore it near the top or on upward scroll.
 function onScroll() {
   const top = window.scrollY
   if (pageFullscreen.value || top <= 8) headerHidden.value = false
@@ -290,12 +304,14 @@ function onScroll() {
   lastScrollY = top
 }
 
+// Synchronize the page with the browser's fullscreen state.
 function onFullscreenChange() {
   pageFullscreen.value = Boolean(document.fullscreenElement)
   headerHidden.value = false
   lastScrollY = window.scrollY
 }
 
+// Request fullscreen display for the operator interface.
 async function enterFullscreen() {
   releaseDrive()
   try {
@@ -305,6 +321,7 @@ async function enterFullscreen() {
   }
 }
 
+// Send a held direction repeatedly while manual control is available.
 function startDrive(direction: Direction, event?: PointerEvent) {
   if (!manualReady.value || held.value) return
   if (event) {
@@ -319,6 +336,7 @@ function startDrive(direction: Direction, event?: PointerEvent) {
   driveTimer = window.setInterval(() => drive(direction), 100)
 }
 
+// Cancel the repeat timer and send a stop for the held direction.
 function releaseDrive(event?: PointerEvent) {
   if (event && event.pointerId !== pointer) return
   pointer = null
@@ -328,6 +346,7 @@ function releaseDrive(event?: PointerEvent) {
   drive('stop')
 }
 
+// Manage pending actions and display errors from a failed request.
 async function run(job: () => Promise<unknown>) {
   if (pending.value) return
   pending.value = true
@@ -336,6 +355,7 @@ async function run(job: () => Promise<unknown>) {
   finally { pending.value = false }
 }
 
+// Prepare the map to pick a destination or an initial pose.
 function startPick(kind: 'goal' | 'pose') {
   previewGrid.value = null
   previewTitle.value = ''
@@ -350,6 +370,7 @@ function startPick(kind: 'goal' | 'pose') {
   selectTab('map')
 }
 
+// Clear the preview and its pending selection.
 function closePreview() {
   previewGrid.value = null
   previewTitle.value = ''
@@ -357,10 +378,12 @@ function closePreview() {
   selected.value = null
 }
 
+// Send the chosen position to the endpoint for the current picking mode.
 async function sendTarget() {
   if (!selected.value) return
   if (picking.value === 'goal' && (!canStart.value || !obstacleTestReady.value || goalOffset.value?.valid === false)) return
   const point = { ...selected.value }
+  // The same picker handles initial poses, checkpoint alignment and ordinary destinations.
   const pose = previewPose.value
   if (pickingPose.value && !pose) return
   await run(async () => {
@@ -383,22 +406,26 @@ async function sendTarget() {
   })
 }
 
+// Cancel the outstanding navigation request.
 function navCancel() {
   void run(() => simulation.value ? action('/api/command', { action: 'cancel' }) : action('/api/robot/cancel'))
 }
 
+// Send a start, pause or stop request for exploration.
 function explore(command: 'start' | 'pause' | 'stop') {
   const sim = { start: 'explore_start', pause: 'explore_pause', stop: 'explore_stop' }
   void run(() => simulation.value ? action('/api/command', { action: sim[command] })
     : action('/api/robot/explore', { action: command }))
 }
 
+// Submit the selected corridor trial action.
 function corridorAction(command: 'precheck' | 'release' | 'confirm_detour') {
   void run(() => action('/api/robot/explore', {
     action: command, route_revision: command === 'confirm_detour' ? corridor.value?.route_revision : null,
   }))
 }
 
+// Request an emergency stop or the selected reset action.
 async function emergency(reset = false) {
   releaseDrive()
   if (reset && !window.confirm(t('Reset the emergency stop? Keep the rover area clear.'))) return
@@ -409,6 +436,7 @@ async function emergency(reset = false) {
   } catch (error) { message.value = (error as Error).message }
 }
 
+// Refresh the saved map list and available checkpoints.
 async function refreshMaps() {
   if (caps.value.maps && online.value) {
     const library = await request<{ maps: string[]; without_preview?: string[]; active_map?: string | null;
@@ -420,6 +448,7 @@ async function refreshMaps() {
   }
 }
 
+// Save the current map and refresh the library.
 function saveMap() {
   void run(async () => {
     const result = await action('/api/operator/maps', { name: mapName.value.trim() || null })
@@ -429,6 +458,7 @@ function saveMap() {
   })
 }
 
+// Load a preview and optionally prepare to align a checkpoint.
 function openSaved(name: string, resume = false) {
   void run(async () => {
     previewGrid.value = await request<Grid>('/api/operator/maps/' + encodeURIComponent(name))
@@ -440,10 +470,12 @@ function openSaved(name: string, resume = false) {
   })
 }
 
+// Accept the alignment after reviewing the restored map.
 function confirmMapping() {
   void run(() => action('/api/operator/maps/confirm-resume'))
 }
 
+// Select a stored map for localization.
 function useSaved(name: string) {
   void run(async () => {
     await action('/api/operator/maps/' + encodeURIComponent(name) + '/load')
@@ -452,6 +484,7 @@ function useSaved(name: string) {
   })
 }
 
+// Remove the chosen map and update the displayed list.
 function deleteSaved(name: string) {
   if (!window.confirm(t('Permanently delete map “{name}”?', { name }))) return
   void run(async () => {
@@ -462,12 +495,14 @@ function deleteSaved(name: string) {
   })
 }
 
+// Refresh the system panel with backend diagnostics.
 async function refreshSystem() {
   if (tab.value !== 'system' || !online.value || simulation.value) return
   try { system.value = await request<SystemState>('/api/operator/system') }
   catch { system.value = null }
 }
 
+// Read operation state and update the standby controls.
 async function refreshSession() {
   try {
     session.value = await request<OperationSession>('/api/operator/session')
@@ -476,6 +511,7 @@ async function refreshSession() {
   }
 }
 
+// Start or end a managed operation and refresh the page state.
 async function changeSession(action: 'start' | 'end') {
   const current = session.value
   if (!current || sessionPending.value) return
@@ -507,6 +543,7 @@ watch([tab, online], () => {
   if (tab.value === 'tasks' && online.value) void refreshMaps().catch((error) => { message.value = error.message })
 })
 watch(tab, (value) => watchCamera(value === 'camera' && !document.hidden), { immediate: true })
+// Fetch the last saved map for standby and ignore a late reply if the user changes views.
 watch([tab, online, sessionIdle], async ([page, connected, idle], _, onCleanup) => {
   standbyMap.value = null
   if (page !== 'map' || !connected || !idle) return
@@ -539,6 +576,7 @@ onMounted(() => {
     }, 1000)
   })
 })
+// Stop held manual input when the browser loses focus.
 function releaseDriveOnBlur() { releaseDrive() }
 onUnmounted(() => {
   clearTimeout(guardResumeTimer)
