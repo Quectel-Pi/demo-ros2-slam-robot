@@ -1,0 +1,7 @@
+global_costmap:
+  global_costmap:
+    ros__parameters:
+      filters: ["corridor_keepout"]
+      corridor_keepout:
+        plugin: "nav2_costmap_2d::KeepoutFilter"
+        filter_info_topic: "/corridor_keepout_info"

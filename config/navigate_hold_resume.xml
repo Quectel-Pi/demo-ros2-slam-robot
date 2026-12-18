@@ -1,0 +1,17 @@
+<root main_tree_to_execute="NavigateHoldResume">
+  <BehaviorTree ID="NavigateHoldResume">
+    <RetryUntilSuccessful num_attempts="31">
+      <Fallback>
+        <PipelineSequence>
+          <RateController hz="1.0">
+            <ComputePathToPose goal="{goal}" path="{path}" planner_id="GridBased"/>
+          </RateController>
+          <FollowPath path="{path}" controller_id="FollowPath"/>
+        </PipelineSequence>
+        <Delay delay_msec="1000">
+          <AlwaysFailure/>
+        </Delay>
+      </Fallback>
+    </RetryUntilSuccessful>
+  </BehaviorTree>
+</root>

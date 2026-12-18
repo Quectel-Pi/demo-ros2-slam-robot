@@ -1,0 +1,16 @@
+[Unit]
+Description=Rover resident operator service
+
+[Service]
+Type=simple
+ExecStartPre=/bin/bash -c 'PYTHONPATH="$1/runtime" "$1/.venv/bin/python" -c "import serial, rover_control.motor_safety"' _ %h/projects/demo-ros2-slam-robot
+ExecStart=/bin/bash %h/projects/demo-ros2-slam-robot/docker/run_m2_base.sh %h/projects/run-data/operator-web
+ExecStop=/usr/bin/docker stop --time 25 rover-operator-base
+ExecStopPost=/bin/bash -c 'PYTHONPATH="$1/runtime" "$1/.venv/bin/python" -m rover_control.motor_safety "$2/../corridor-precheck/motor_hw_config.json" >>"$2/base/host-stop.log" 2>&1' _ %h/projects/demo-ros2-slam-robot %h/projects/run-data/operator-web
+Restart=always
+RestartSec=5
+SuccessExitStatus=143
+TimeoutStopSec=35
+
+[Install]
+WantedBy=default.target

@@ -1,0 +1,11 @@
+{
+  "device": "/dev/i2c-3",
+  "address": 104,
+  "frame_id": "imu_link",
+  "publish_rate_hz": 100,
+  "gyro_calibration_samples": 200,
+  "gyro_variance_rad2_s2": 0.001,
+  "accel_bias_mps2": [0.693, -0.045, -2.2245],
+  "accel_scale": [0.9895, 0.9935, 1.0132],
+  "accel_variance_mps2_2": 0.05
+}

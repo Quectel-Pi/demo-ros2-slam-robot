@@ -1,0 +1,159 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1">
+    <meta name="theme-color" content="#09131e">
+    <title>Rover Mission Console</title>
+    <link rel="stylesheet" href="./style.css?v=2">
+    <script src="./app.js?v=8" defer></script>
+  </head>
+  <body>
+    <div class="app-shell">
+      <header class="topbar">
+        <div class="brand">
+          <div class="brand-mark" aria-hidden="true"><span></span></div>
+          <div>
+            <p class="eyebrow" data-i18n="brand">SPACE EXPLORER</p>
+            <h1 data-i18n="title">Mission Console</h1>
+          </div>
+        </div>
+        <div class="topbar-right">
+          <span class="simulation-pill"><span class="pulse-dot"></span> <span data-i18n="simulation">SIMULATION</span></span>
+          <button id="languageButton" class="small-button language-button" type="button" aria-label="Switch to Chinese">中文</button>
+          <span class="clock" id="clock">--:--:--</span>
+        </div>
+      </header>
+
+      <main class="dashboard">
+        <aside class="left-column">
+          <section class="panel overview-panel" aria-labelledby="overview-title">
+            <div class="panel-heading">
+              <div>
+                <p class="section-index" data-i18n="statusSection">01 / STATUS</p>
+                <h2 id="overview-title" data-i18n="overview">Rover overview</h2>
+              </div>
+              <span class="status-dot" aria-hidden="true"></span>
+            </div>
+            <div class="status-hero">
+              <span class="hero-label" data-i18n="currentMode">CURRENT MODE</span>
+              <strong id="modeValue">Standby</strong>
+              <span id="modeDetail">Awaiting a command</span>
+            </div>
+            <div class="telemetry-list">
+              <div><span data-i18n="localization">Localization</span><strong id="localizationValue">Ready</strong></div>
+              <div><span data-i18n="laserScan">Laser scan</span><strong id="scanValue">Simulated</strong></div>
+              <div><span data-i18n="battery">Battery</span><strong id="batteryValue">82%</strong></div>
+              <div><span data-i18n="session">Session</span><strong id="uptimeValue">00:00</strong></div>
+            </div>
+          </section>
+
+          <section class="panel control-panel" aria-labelledby="control-title">
+            <div class="panel-heading">
+              <div>
+                <p class="section-index" data-i18n="driveSection">02 / DRIVE</p>
+                <h2 id="control-title" data-i18n="manualControl">Manual control</h2>
+              </div>
+            </div>
+            <p class="panel-copy" data-i18n="holdToMove">Hold a button to move. Release to stop.</p>
+            <div class="control-grid" aria-label="Manual drive controls" data-i18n-aria-label="driveControls">
+              <button class="drive-button rotate" data-control="rotate-left" aria-label="Rotate left" data-i18n-aria-label="rotateLeft">↶<small>Q</small></button>
+              <button class="drive-button" data-control="forward" aria-label="Move forward" data-i18n-aria-label="moveForward">↑<small>W</small></button>
+              <button class="drive-button rotate" data-control="rotate-right" aria-label="Rotate right" data-i18n-aria-label="rotateRight">↷<small>E</small></button>
+              <button class="drive-button" data-control="left" aria-label="Strafe left" data-i18n-aria-label="strafeLeft">←<small>A</small></button>
+              <button class="drive-button stop-button" id="stopButton" aria-label="Stop movement" data-i18n-aria-label="stopMovement">■<small data-i18n="stopShort">STOP</small></button>
+              <button class="drive-button" data-control="right" aria-label="Strafe right" data-i18n-aria-label="strafeRight">→<small>D</small></button>
+              <span></span>
+              <button class="drive-button" data-control="backward" aria-label="Move backward" data-i18n-aria-label="moveBackward">↓<small>S</small></button>
+              <span></span>
+            </div>
+            <div class="safety-row">
+              <button id="estopButton" class="danger-button" data-i18n="emergencyStop">EMERGENCY STOP</button>
+              <button id="resetButton" class="secondary-button" data-i18n="reset" disabled>Reset</button>
+            </div>
+            <p class="hint" data-i18n="keyboardHint">Keyboard: W A S D move · Q E rotate</p>
+          </section>
+        </aside>
+
+        <section class="panel map-panel" aria-labelledby="map-title">
+          <div class="panel-heading map-heading">
+            <div>
+              <p class="section-index" data-i18n="environmentSection">03 / ENVIRONMENT</p>
+              <h2 id="map-title" data-i18n="explorationMap">Exploration map</h2>
+            </div>
+            <div class="map-actions">
+              <span class="map-scale" data-i18n="gridScale">Grid 0.10 m</span>
+              <button id="centerButton" class="small-button" data-i18n="locateRover">Locate rover</button>
+            </div>
+          </div>
+          <div class="map-frame">
+            <canvas id="mapCanvas" role="img" aria-label="Simulated occupancy map with rover and target" data-i18n-aria-label="mapDescription"></canvas>
+            <div class="map-topline"><span class="live-dot"></span> <span data-i18n="liveMap">LIVE MAP / SIMULATED</span></div>
+            <div class="map-coordinate" id="mapCoordinate">X 1.20 · Y 1.80 m</div>
+          </div>
+          <div class="map-footer">
+            <div class="legend">
+              <span><i class="legend-free"></i> <span data-i18n="free">Free</span></span>
+              <span><i class="legend-wall"></i> <span data-i18n="obstacle">Obstacle</span></span>
+              <span><i class="legend-unknown"></i> <span data-i18n="unknown">Unknown</span></span>
+              <span><i class="legend-frontier"></i> <span data-i18n="frontier">Frontier</span></span>
+            </div>
+            <p data-i18n="mapHint">Click a free cell to set a destination.</p>
+          </div>
+        </section>
+
+        <aside class="right-column">
+          <section class="panel mission-panel" aria-labelledby="mission-title">
+            <div class="panel-heading">
+              <div>
+                <p class="section-index" data-i18n="missionSection">04 / MISSION</p>
+                <h2 id="mission-title" data-i18n="taskControl">Task control</h2>
+              </div>
+            </div>
+            <div class="destination">
+              <span data-i18n="selectedDestination">SELECTED DESTINATION</span>
+              <strong id="destinationValue">No target selected</strong>
+            </div>
+            <div class="mission-buttons">
+              <button id="navigateButton" class="primary-button" disabled><span data-i18n="navigate">Navigate to target</span><span class="button-arrow">↗</span></button>
+              <button id="cancelButton" class="secondary-button" data-i18n="cancelNavigation" disabled>Cancel navigation</button>
+            </div>
+            <div class="divider"></div>
+            <div class="explore-header"><span data-i18n="frontierExploration">FRONTIER EXPLORATION</span><strong id="exploreState">Idle</strong></div>
+            <div class="explore-buttons">
+              <button id="exploreButton" class="primary-button subtle">Start exploration</button>
+              <button id="pauseExploreButton" class="secondary-button" data-i18n="pause" disabled>Pause</button>
+              <button id="stopExploreButton" class="secondary-button" data-i18n="stop" disabled>Stop</button>
+            </div>
+          </section>
+
+          <section class="panel camera-panel" aria-labelledby="camera-title">
+            <div class="panel-heading">
+              <div>
+                <p class="section-index" data-i18n="cameraSection">05 / CAMERA</p>
+                <h2 id="camera-title" data-i18n="cameraView">Camera view</h2>
+              </div>
+              <span class="camera-badge" data-i18n="offline">OFFLINE</span>
+            </div>
+            <div class="camera-placeholder">
+              <div class="camera-reticle" aria-hidden="true"><span></span></div>
+              <strong data-i18n="noCameraFeed">No camera feed</strong>
+              <span data-i18n="cameraHint">Video will appear here when connected.</span>
+            </div>
+          </section>
+
+          <section class="panel event-panel" aria-labelledby="event-title">
+            <div class="panel-heading">
+              <div>
+                <p class="section-index" data-i18n="eventsSection">06 / EVENTS</p>
+                <h2 id="event-title" data-i18n="activityLog">Activity log</h2>
+              </div>
+            </div>
+            <ol id="eventLog" aria-live="polite"></ol>
+          </section>
+        </aside>
+      </main>
+      <footer class="app-footer" data-i18n="footer">Local simulation · No hardware commands are sent</footer>
+    </div>
+  </body>
+</html>

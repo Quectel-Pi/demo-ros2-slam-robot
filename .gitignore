@@ -1,0 +1,13 @@
+.venv/
+/dist/
+/build/
+/.pytest_cache/
+/*.tar
+/*.tar.gz
+/*.tar.sha256
+/*.tar.gz.sha256
+__pycache__/
+*.pyc
+*.egg-info/
+frontend/node_modules/
+web/operator-dist/

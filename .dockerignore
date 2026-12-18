@@ -1,0 +1,16 @@
+.venv
+.git
+.pytest_cache
+*.tar
+*.tar.gz
+*.tar.sha256
+*.tar.gz.sha256
+hardware/brackets
+__pycache__
+*.pyc
+*.egg-info
+build
+dist
+frontend/node_modules
+web/operator-dist
+skills

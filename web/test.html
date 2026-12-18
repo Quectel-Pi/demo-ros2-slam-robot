@@ -1,0 +1,107 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Rover Test Console</title>
+  <link rel="stylesheet" href="/robot.css">
+  <link rel="stylesheet" href="/test.css">
+</head>
+<body>
+  <main>
+    <header>
+      <div><span class="eyebrow">ROVER / PHONE TEST CONSOLE</span><h1>Test page</h1></div>
+      <span id="connection" class="badge">Connecting</span>
+    </header>
+
+    <section class="safety-bar" aria-label="Safety controls">
+      <div class="guard-box">
+        <span>FORWARD GUARD</span>
+        <strong id="guard-state">--</strong>
+        <small id="guard-detail">Waiting for the guard status</small>
+        <p id="guard-message" class="guard-message" role="status"></p>
+      </div>
+      <div class="safety-actions">
+        <button id="estop" class="danger">EMERGENCY STOP</button>
+        <button id="reset-estop">Reset stop</button>
+      </div>
+    </section>
+    <p id="notice" class="notice">Motion tests only start after the countdown and an explicit release. Unplug the network cable first.</p>
+    <p id="profile-note" class="notice">Nav2 profile: --</p>
+
+    <section class="summary" aria-label="Live status">
+      <div><span>Scenario</span><strong id="scenario">Idle</strong></div>
+      <div><span>Phase</span><strong id="phase">--</strong></div>
+      <div><span>Position</span><strong id="pose">--</strong></div>
+      <div><span>Battery</span><strong id="battery">--</strong></div>
+    </section>
+
+    <section class="test-panel" aria-label="Test scenarios">
+      <div class="map-heading"><h2>Run a test</h2><span id="run-dir">No active run</span></div>
+      <section class="test-setup" aria-labelledby="setup-heading">
+        <h3 id="setup-heading">Position the rover</h3>
+        <p>Set the rover down on a level floor, facing a clear, straight 1.5 m lane. Keep people and the box out of the lane during setup, and leave room beside and behind the rover for the chassis to move.</p>
+        <p>Check that Forward Guard shows <strong>CLEAR</strong>. The local costmap must have at least 20 cm from the rover center to the nearest obstacle cell. In the formal profile, the route to the 1.2 m goal must also be in mapped free space.</p>
+        <div class="precheck-row">
+          <button data-scenario="precheck">Precheck</button>
+          <span id="precheck-result" role="status">Run the input check</span>
+        </div>
+        <p>Precheck checks sensor, map and localization inputs and looks for obstacles around the start position. After it passes and the route is clear, choose a motion test to open the Release gate.</p>
+      </section>
+      <div class="scenario-grid">
+        <button data-scenario="box_stop" data-motion="true">Forward stop · box</button>
+        <button data-scenario="person_entry" data-motion="true">Person enters zone</button>
+        <button data-scenario="auto_detour" data-motion="true">30 s hold → detour</button>
+        <button data-scenario="long_mapping" data-motion="true">Long mapping drive</button>
+      </div>
+      <p id="scenario-note" role="status"></p>
+    </section>
+
+    <section id="arm-panel" class="arm-panel" hidden>
+      <h2>Release gate</h2>
+      <p>Unplug the LAN cable now. The release button unlocks when the countdown reaches zero; nothing starts automatically.</p>
+      <div id="countdown" class="countdown">--</div>
+      <div class="nav-actions">
+        <button id="release" disabled>Allow release</button>
+        <button id="cancel-arm">Cancel</button>
+      </div>
+      <p id="arm-message" role="status"></p>
+    </section>
+
+    <section id="run-panel" class="run-panel" hidden>
+      <h2 id="run-title">Active run</h2>
+      <p id="run-detail"></p>
+      <div class="nav-actions">
+        <button id="stop-run" class="danger">Stop test</button>
+        <button id="save-map">Save map</button>
+      </div>
+      <p id="run-message" role="status"></p>
+    </section>
+
+    <section class="map-panel" aria-label="Occupancy map">
+      <div class="map-heading"><h2>Occupancy map</h2><span id="map-info">Waiting for /map</span></div>
+      <canvas id="map" role="img" aria-label="Live occupancy map and robot position"></canvas>
+      <div class="legend"><span><i class="free"></i>Free</span><span><i class="occupied"></i>Occupied</span><span><i class="unknown"></i>Unknown</span><span><i class="robot"></i>Robot</span></div>
+    </section>
+
+    <section class="camera-panel" aria-label="USB camera">
+      <div class="map-heading"><h2>Camera</h2><span id="camera-status" role="status">Waiting for camera</span></div>
+      <div class="camera-frame">
+        <img id="camera-stream" alt="Live USB camera view" hidden>
+        <span id="camera-placeholder">No camera feed</span>
+      </div>
+    </section>
+
+    <section class="test-panel" aria-label="Last result">
+      <div class="map-heading"><h2>Last result</h2><span id="result-status"></span></div>
+      <pre id="last-result">No completed test.</pre>
+    </section>
+
+    <section class="test-panel" aria-label="Event log">
+      <h2>Event log</h2>
+      <div id="log" class="log"></div>
+    </section>
+  </main>
+  <script src="/test.js?v=20261205.2" defer></script>
+</body>
+</html>
